@@ -149,7 +149,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-web
-          image: registry.bigkraig.com/carnet-web:0.1.101@sha256:fe512b0cfa8f3af421076a10c5cb65a91d094cc3c0bad942648623d7d4507fe1
+          image: registry.bigkraig.com/carnet-web@sha256:d2159201ac6917f1be387ee019fed117948537928bacdff2fbd10f1fcb39fc57
           env:
             # Auth.js sign-in (see README "Authentication"). The web is Apple-only: Pocket ID is left unset here
             # on purpose, so the sign-in page offers nothing but Sign in with Apple. (To bring Pocket ID back, set
