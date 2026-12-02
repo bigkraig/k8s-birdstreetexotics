@@ -1,0 +1,4317 @@
+# Carnet monitoring (docs/specs/observability.md, section 1): scrapes, alerts, the site probe and two Grafana dashboards.
+# The tenant's Prometheus (apps/monitoring.yaml) picks up PodMonitors, Probes and PrometheusRules from every namespace
+# with no label needed, and Grafana's sidecar reads ConfigMaps labelled grafana_dashboard: "1" from every namespace.
+# Alerts go Alertmanager → ntfy topic `alerts`; the bridge prints each rule's `summary` and `description`.
+#
+# /metrics is the API's second listener (CARNET_METRICS_ADDR, :9090). It is scraped pod by pod (PodMonitor), so the
+# port is in no Service and no Ingress can reach it. The platform already lets Prometheus scrape pods (netpol.yaml).
+# No kubelet/cadvisor here (vcluster): nothing below uses container_* or kubelet_volume_* metrics.
+#
+# honorLabels: Carnet's job metrics carry their own `job` label (connected_sync, thumbnail, …). With honorLabels the
+# label stays `job` (not `exported_job`); every other series keeps the scrape's job, carnet/carnet-api or
+# carnet/carnet-bm7-collector.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: carnet-api
+  namespace: carnet
+spec:
+  selector:
+    matchLabels: { app: carnet-api }
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      honorLabels: true
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: carnet-bm7-collector
+  namespace: carnet
+spec:
+  selector:
+    matchLabels: { app: carnet-bm7-collector }
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      honorLabels: true
+---
+# BLACKBOX EXPORTER — fetches the public site from inside the cluster for the Probe below. In `monitoring`, on runc,
+# like the rest of the monitoring stack. Nothing else in the tenant had one; other apps can point a Probe at it too.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+data:
+  blackbox.yml: |
+    modules:
+      http_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          preferred_ip_protocol: ip4
+          follow_redirects: true          # / answers 307 → /signin when nobody is signed in
+          fail_if_not_ssl: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: blackbox-exporter }
+  template:
+    metadata:
+      labels: { app: blackbox-exporter }
+      # Bump to roll the pod after the ConfigMap changes (the exporter reads it at start).
+      annotations: { carnet.birdstreetexotics.com/config-rev: "1" }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+      containers:
+        - name: blackbox-exporter
+          image: quay.io/prometheus/blackbox-exporter:v0.27.0@sha256:a50c4c0eda297baa1678cd4dc4712a67fdea713b832d43ce7fcc5f9bea05094d
+          args: ["--config.file=/etc/blackbox/blackbox.yml"]
+          ports:
+            - { name: http, containerPort: 9115 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits:   { memory: 64Mi }
+          readinessProbe:
+            httpGet: { path: /-/healthy, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /-/healthy, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          volumeMounts:
+            - { name: config, mountPath: /etc/blackbox, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: blackbox-exporter }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+spec:
+  selector: { app: blackbox-exporter }
+  ports:
+    - { name: http, port: 9115, targetPort: http }
+---
+# The site as a visitor gets it: through Traefik and the domain's certificate. /healthz is the API, / is the web.
+# Series carry job="carnet-site", namespace="carnet" and instance=<the URL>.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: carnet-site
+  namespace: carnet
+spec:
+  jobName: carnet-site
+  interval: 30s
+  scrapeTimeout: 15s
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - https://carnet.birdstreetexotics.com/healthz
+        - https://carnet.birdstreetexotics.com/
+---
+# ALERTS. Severities as the stack's own rules use them (critical | warning); everything routes to ntfy. Every rule has
+# `summary` (the notification's title) and `description` (its body). `namespace: carnet` is set on each so Alertmanager
+# groups them together (group_by alertname, namespace), also for rules whose expression has no labels left.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: carnet
+  namespace: carnet
+spec:
+  groups:
+    - name: carnet.api
+      rules:
+        - alert: CarnetApiDown
+          # absent(… == 1) is true both when the scrape fails and when there is no pod to scrape at all.
+          expr: absent(up{job="carnet/carnet-api"} == 1)
+          for: 2m
+          labels: { severity: critical, namespace: carnet }
+          annotations:
+            summary: "Carnet API is down"
+            description: "Prometheus has had no carnet-api pod answering /metrics on :9090 for 2 minutes."
+        - alert: CarnetNoAvailableReplicas
+          expr: kube_deployment_status_replicas_available{namespace="carnet", deployment=~"carnet-api|carnet-web"} == 0
+          for: 2m
+          labels: { severity: critical, namespace: carnet }
+          annotations:
+            summary: "{{ $labels.deployment }} has no available replicas"
+            description: "Deployment {{ $labels.deployment }} has had no available pod for 2 minutes."
+        - alert: CarnetHighErrorRate
+          # The second half keeps a handful of requests at night from paging: at least 15 requests in the 5 minutes.
+          expr: |
+            sum(rate(carnet_http_requests_total{namespace="carnet", status=~"5.."}[5m]))
+              / sum(rate(carnet_http_requests_total{namespace="carnet"}[5m])) > 0.02
+            and
+            sum(rate(carnet_http_requests_total{namespace="carnet"}[5m])) > 0.05
+          for: 5m
+          labels: { severity: critical, namespace: carnet }
+          annotations:
+            summary: "Carnet API is answering 5xx"
+            description: "{{ $value | humanizePercentage }} of API requests failed with a 5xx over the last 5 minutes."
+        - alert: CarnetSlowRequests
+          # /mcp is left out: a connector's stream stays open for as long as it listens.
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(carnet_http_request_duration_seconds_bucket{namespace="carnet", route!="/mcp"}[10m]))) > 1.5
+            and
+            sum(rate(carnet_http_request_duration_seconds_count{namespace="carnet", route!="/mcp"}[10m])) > 0.05
+          for: 10m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet API is slow"
+            description: "The 95th percentile request time has been {{ $value | humanizeDuration }} (over 1.5 s) for 10 minutes."
+        - alert: CarnetPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="carnet"}[1h]) > 1.5
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "{{ $labels.pod }} keeps restarting"
+            description: "Container {{ $labels.container }} in {{ $labels.pod }} restarted {{ $value | printf \"%.0f\" }} times in the last hour."
+        - alert: CarnetDbPoolExhausted
+          expr: |
+            (carnet_db_pool_idle{namespace="carnet"} == 0 and carnet_db_pool_size{namespace="carnet"} >= carnet_db_pool_max{namespace="carnet"})
+            or
+            carnet_db_pool_acquire_seconds{namespace="carnet"} > 1
+          for: 5m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet's database pool is exhausted"
+            description: "{{ $labels.pod }} has had every database connection in use, or waited over a second for one, for 5 minutes."
+    - name: carnet.jobs
+      rules:
+        - alert: CarnetConnectedSyncStale
+          expr: time() - max(carnet_job_last_success_timestamp{namespace="carnet", job="connected_sync"}) > 3 * 3600
+          for: 5m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Connected cars haven't synced for 3 hours"
+            description: "The hourly connected-car sync last finished {{ $value | humanizeDuration }} ago."
+        - alert: CarnetConnectedSyncNeverRan
+          # The timestamp is gone after a restart until the first pass finishes (about a minute after start). Still
+          # missing after 3 hours with the API up means no pass has finished. Also true when CARNET_CONNECT_KEY is unset.
+          expr: absent(carnet_job_last_success_timestamp{namespace="carnet", job="connected_sync"}) and on () (up{job="carnet/carnet-api"} == 1)
+          for: 3h
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Connected cars haven't synced since the API started"
+            description: "The API has been up for 3 hours without one finished connected-car sync (or CARNET_CONNECT_KEY is not set)."
+        - alert: CarnetBm7CollectorDown
+          expr: absent(up{job="carnet/carnet-bm7-collector"} == 1)
+          for: 5m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Battery collector is down"
+            description: "Prometheus has had no carnet-bm7-collector pod answering /metrics on :9090 for 5 minutes."
+        - alert: CarnetBm7CollectorSilent
+          # The timestamp is the latest successful read of any monitor; it doesn't exist until the first read after a
+          # start, which CarnetBm7CollectorNeverRead covers.
+          expr: time() - max(carnet_bm7_last_visit_timestamp{namespace="carnet"}) > 30 * 60
+          for: 5m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Battery collector hasn't read a monitor for 30 minutes"
+            description: "The BM7 collector is running but has read no battery monitor for over half an hour (proxy unreachable, or every car is away)."
+        - alert: CarnetBm7CollectorNeverRead
+          expr: absent(carnet_bm7_last_visit_timestamp{namespace="carnet"}) and on () (up{job="carnet/carnet-bm7-collector"} == 1)
+          for: 30m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Battery collector hasn't read a monitor since it started"
+            description: "The BM7 collector has been up for 30 minutes without one successful read (proxy unreachable, or every car is away)."
+        - alert: CarnetBm7MonitorsStale
+          expr: max(carnet_bm7_monitors{namespace="carnet", state="stale"}) > 0
+          for: 1h
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "{{ $value | printf \"%.0f\" }} battery monitor(s) without a reading"
+            description: "{{ $value | printf \"%.0f\" }} enabled battery monitor(s) have had no reading in the last 30 minutes, for an hour now (the car is away, or its monitor is out of the proxy's reach)."
+        - alert: CarnetReaderJobFailing
+          expr: sum by (job) (increase(carnet_job_runs_total{namespace="carnet", job=~"receipt_scan|oil_analysis_read|thumbnail", outcome="error"}[1h])) > 1.5
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet job {{ $labels.job }} keeps failing"
+            description: "{{ $labels.job }} failed {{ $value | printf \"%.0f\" }} times in the last hour."
+        - alert: CarnetPushFailing
+          expr: |
+            sum(increase(carnet_push_total{namespace="carnet", outcome="failed"}[1h])) > 2
+            or
+            sum(increase(carnet_job_runs_total{namespace="carnet", job="push", outcome="error"}[1h])) > 2
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet push notifications are failing"
+            description: "{{ $value | printf \"%.0f\" }} push notifications failed in the last hour."
+        - alert: CarnetOutboundFailing
+          # A 30-minute window, so an hourly sync's burst of calls stays in view long enough to hold for 15 minutes.
+          # client_error and not_found aren't the other side failing.
+          expr: |
+            sum by (target) (rate(carnet_outbound_requests_total{namespace="carnet", outcome=~"server_error|timeout|error"}[30m]))
+              / sum by (target) (rate(carnet_outbound_requests_total{namespace="carnet"}[30m])) > 0.5
+            and
+            sum by (target) (increase(carnet_outbound_requests_total{namespace="carnet"}[30m])) > 3
+          for: 15m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet's calls to {{ $labels.target }} are failing"
+            description: "{{ $value | humanizePercentage }} of calls to {{ $labels.target }} failed (server error, timeout or no answer) over the last 30 minutes."
+    - name: carnet.site
+      rules:
+        - alert: CarnetSiteDown
+          # up == 0 is the probe itself not answering (the blackbox exporter is down), which is just as blind.
+          expr: probe_success{job="carnet-site"} == 0 or up{job="carnet-site"} == 0
+          for: 3m
+          labels: { severity: critical, namespace: carnet }
+          annotations:
+            summary: "Carnet is unreachable"
+            description: "{{ $labels.instance }} has failed its probe from inside the cluster for 3 minutes."
+        - alert: CarnetSiteProbeMissing
+          expr: absent(probe_success{job="carnet-site"})
+          for: 10m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet's site probe is missing"
+            description: "Prometheus has no result for the carnet-site probe: the Probe or the blackbox exporter is gone."
+        - alert: CarnetCertificateExpiring
+          expr: (probe_ssl_earliest_cert_expiry{job="carnet-site"} - time()) / 86400 < 14
+          for: 1h
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet's TLS certificate expires soon"
+            description: "The certificate served at {{ $labels.instance }} expires in {{ $value | printf \"%.0f\" }} days."
+    - name: carnet.postgres
+      rules:
+        - alert: CarnetDbDown
+          expr: absent(cnpg_collector_up{namespace="carnet"} == 1)
+          for: 2m
+          labels: { severity: critical, namespace: carnet }
+          annotations:
+            summary: "Carnet's Postgres is down"
+            description: "No carnet-db instance has reported itself up for 2 minutes."
+        - alert: CarnetWalArchivingFailing
+          expr: cnpg_pg_stat_archiver_last_failed_time{namespace="carnet"} > cnpg_pg_stat_archiver_last_archived_time{namespace="carnet"}
+          for: 10m
+          labels: { severity: critical, namespace: carnet }
+          annotations:
+            summary: "Carnet's WAL archiving is failing"
+            description: "{{ $labels.pod }}: the last attempt to archive a WAL segment to B2 failed and none has succeeded for 10 minutes."
+        - alert: CarnetWalArchiveStale
+          # Postgres switches segments at least every 5 minutes (CNPG's archive_timeout), so 15 is three missed.
+          expr: cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="carnet"} > 15 * 60
+          for: 5m
+          labels: { severity: critical, namespace: carnet }
+          annotations:
+            summary: "Carnet's last WAL archive is over 15 minutes old"
+            description: "{{ $labels.pod }} last archived a WAL segment {{ $value | humanizeDuration }} ago."
+        - alert: CarnetDbReplicationLag
+          # One instance today, so this reads 0; it starts to matter when a replica is added.
+          expr: cnpg_pg_replication_lag{namespace="carnet"} > 60
+          for: 5m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet's Postgres replica is lagging"
+            description: "{{ $labels.pod }} is {{ $value | humanizeDuration }} behind the primary."
+        - alert: CarnetDbVolumeFilling
+          # No kubelet volume metrics here, so "used" is the databases plus the WAL directory over the PVC's size
+          # (the claim is named after its pod). An estimate: temporary files and logs aren't counted.
+          expr: |
+            (
+              sum by (namespace, pod) (cnpg_pg_database_size_bytes{namespace="carnet"})
+              + on (namespace, pod) sum by (namespace, pod) (cnpg_collector_pg_wal{namespace="carnet", value="size"})
+            )
+            / on (namespace, pod)
+            max by (namespace, pod) (label_replace(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace="carnet"}, "pod", "$1", "persistentvolumeclaim", "(.+)"))
+            > 0.8
+          for: 15m
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet's Postgres volume is over 80 % full"
+            description: "{{ $labels.pod }}: databases and WAL fill {{ $value | humanizePercentage }} of the volume."
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: carnet-dashboard-overview
+  namespace: carnet
+  labels:
+    grafana_dashboard: "1"
+data:
+  carnet-overview.json: |-
+    {
+     "uid": "carnet-overview",
+     "title": "Carnet overview",
+     "description": "Traffic, errors, latency by route, the database pool, product numbers, sign-ins and MCP calls.",
+     "tags": [
+      "carnet"
+     ],
+     "schemaVersion": 41,
+     "version": 1,
+     "editable": true,
+     "graphTooltip": 1,
+     "timezone": "browser",
+     "refresh": "1m",
+     "time": {
+      "from": "now-6h",
+      "to": "now"
+     },
+     "timepicker": {},
+     "fiscalYearStartMonth": 0,
+     "weekStart": "",
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       },
+       {
+        "datasource": {
+         "type": "prometheus",
+         "uid": "${datasource}"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "blue",
+        "name": "Deploys",
+        "expr": "max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"}) unless max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"} offset 5m)",
+        "titleFormat": "Deploy",
+        "textFormat": "{{version}}",
+        "step": "60s"
+       }
+      ]
+     },
+     "links": [
+      {
+       "type": "link",
+       "title": "Carnet jobs & integrations",
+       "url": "/d/carnet-jobs",
+       "icon": "dashboard",
+       "keepTime": true,
+       "includeVars": true,
+       "targetBlank": false
+      }
+     ],
+     "templating": {
+      "list": [
+       {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+         "selected": false,
+         "text": "Prometheus",
+         "value": "prometheus"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "options": [],
+        "refresh": 1,
+        "regex": ""
+       }
+      ]
+     },
+     "panels": [
+      {
+       "id": 1,
+       "type": "row",
+       "title": "Now",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 2,
+       "type": "stat",
+       "title": "Site",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "min(probe_success{job=\"carnet-site\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ]
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "The blackbox probes of https://carnet.birdstreetexotics.com/healthz and /."
+      },
+      {
+       "id": 3,
+       "type": "stat",
+       "title": "Build",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 3,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{version}}",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "The API version that is running (api/VERSION). Two values during a rollout."
+      },
+      {
+       "id": 4,
+       "type": "stat",
+       "title": "Requests / s",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 6,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(rate(carnet_http_requests_total{namespace=\"carnet\"}[5m]))",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         },
+         "decimals": 2
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 5,
+       "type": "stat",
+       "title": "5xx ratio (5 m)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 9,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "(sum(rate(carnet_http_requests_total{namespace=\"carnet\",status=~\"5..\"}[5m])) / sum(rate(carnet_http_requests_total{namespace=\"carnet\"}[5m]))) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.005
+           },
+           {
+            "color": "red",
+            "value": 0.02
+           }
+          ]
+         },
+         "decimals": 2
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 6,
+       "type": "stat",
+       "title": "p95 (5 m)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.95, sum by (le) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[5m])))",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.75
+           },
+           {
+            "color": "red",
+            "value": 1.5
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 7,
+       "type": "stat",
+       "title": "In flight",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 15,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(carnet_http_in_flight{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 8,
+       "type": "stat",
+       "title": "Pool in use",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 18,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(carnet_db_pool_size{namespace=\"carnet\",container=\"carnet-api\"} - carnet_db_pool_idle{namespace=\"carnet\",container=\"carnet-api\"}) / sum(carnet_db_pool_max{namespace=\"carnet\",container=\"carnet-api\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.7
+           },
+           {
+            "color": "red",
+            "value": 0.95
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Database connections the API has checked out, of the most the pool will open."
+      },
+      {
+       "id": 9,
+       "type": "stat",
+       "title": "Alerts firing",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 21,
+        "y": 1,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "count(ALERTS{alertname=~\"Carnet.*\",alertstate=\"firing\"}) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 10,
+       "type": "row",
+       "title": "Traffic",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 11,
+       "type": "timeseries",
+       "title": "Request rate by status",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (status) (rate(carnet_http_requests_total{namespace=\"carnet\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{status}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 12,
+       "type": "timeseries",
+       "title": "Error ratio",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 6,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(rate(carnet_http_requests_total{namespace=\"carnet\",status=~\"5..\"}[$__rate_interval])) / sum(rate(carnet_http_requests_total{namespace=\"carnet\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "5xx",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(rate(carnet_http_requests_total{namespace=\"carnet\",status=~\"4..\"}[$__rate_interval])) / sum(rate(carnet_http_requests_total{namespace=\"carnet\"}[$__rate_interval]))",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "4xx",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Share of requests answered 5xx (the alert is 2 % for 5 m) and 4xx."
+      },
+      {
+       "id": 13,
+       "type": "timeseries",
+       "title": "Status mix",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 18,
+        "y": 6,
+        "w": 6,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (status) (rate(carnet_http_requests_total{namespace=\"carnet\"}[$__rate_interval])) / ignoring (status) group_left sum(rate(carnet_http_requests_total{namespace=\"carnet\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{status}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0,
+         "max": 1
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 14,
+       "type": "timeseries",
+       "title": "Latency",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.50, sum by (le) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "p50",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.95, sum by (le) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[$__rate_interval])))",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "p95",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.99, sum by (le) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[$__rate_interval])))",
+         "refId": "C",
+         "editorMode": "code",
+         "legendFormat": "p99",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "From carnet_http_request_duration_seconds (buckets 5 ms to 30 s). /healthz and /readyz aren't counted."
+      },
+      {
+       "id": 15,
+       "type": "timeseries",
+       "title": "In flight",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 6,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (pod) (carnet_http_in_flight{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{pod}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 16,
+       "type": "timeseries",
+       "title": "Request rate by method",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 18,
+        "y": 14,
+        "w": 6,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (method) (rate(carnet_http_requests_total{namespace=\"carnet\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{method}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 17,
+       "type": "row",
+       "title": "Routes",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 18,
+       "type": "table",
+       "title": "Routes (over the selected time range)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 14,
+        "h": 11
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (route) (rate(carnet_http_requests_total{namespace=\"carnet\"}[$__range]))",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (route) (rate(carnet_http_requests_total{namespace=\"carnet\",status=~\"5..\"}[$__range])) / sum by (route) (rate(carnet_http_requests_total{namespace=\"carnet\"}[$__range]))",
+         "refId": "B",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.50, sum by (le, route) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[$__range])))",
+         "refId": "C",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.95, sum by (le, route) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[$__range])))",
+         "refId": "D",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.99, sum by (le, route) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[$__range])))",
+         "refId": "E",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (route) (increase(carnet_http_requests_total{namespace=\"carnet\"}[$__range]))",
+         "refId": "F",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "align": "auto",
+          "filterable": true
+         }
+        },
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Rate"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "reqps"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "5xx"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "percentunit"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "p50"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "s"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "p95"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "s"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "p99"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "s"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Requests"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "short"
+           }
+          ]
+         }
+        ]
+       },
+       "transformations": [
+        {
+         "id": "joinByField",
+         "options": {
+          "byField": "route",
+          "mode": "outer"
+         }
+        },
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true,
+           "Time 1": true,
+           "Time 2": true,
+           "Time 3": true,
+           "Time 4": true,
+           "Time 5": true
+          },
+          "renameByName": {
+           "route": "Route",
+           "Value #A": "Rate",
+           "Value #B": "5xx",
+           "Value #C": "p50",
+           "Value #D": "p95",
+           "Value #E": "p99",
+           "Value #F": "Requests"
+          },
+          "indexByName": {}
+         }
+        }
+       ],
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+         "show": false
+        },
+        "sortBy": [
+         {
+          "displayName": "Rate",
+          "desc": true
+         }
+        ]
+       }
+      },
+      {
+       "id": 19,
+       "type": "timeseries",
+       "title": "p95 by route (10 slowest)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 14,
+        "y": 23,
+        "w": 10,
+        "h": 11
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "topk(10, histogram_quantile(0.95, sum by (le, route) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[$__rate_interval]))))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{route}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "table",
+         "placement": "right",
+         "showLegend": true,
+         "calcs": [
+          "lastNotNull",
+          "max"
+         ]
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 20,
+       "type": "row",
+       "title": "Database pool",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 21,
+       "type": "timeseries",
+       "title": "Connections",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "carnet_db_pool_size{namespace=\"carnet\"}",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "open · {{container}}",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "carnet_db_pool_idle{namespace=\"carnet\"}",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "idle · {{container}}",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "carnet_db_pool_max{namespace=\"carnet\"}",
+         "refId": "C",
+         "editorMode": "code",
+         "legendFormat": "max · {{container}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Sampled every 15 s, for the API and the battery collector."
+      },
+      {
+       "id": 22,
+       "type": "timeseries",
+       "title": "Wait for a connection",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "carnet_db_pool_acquire_seconds{namespace=\"carnet\"}",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{container}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "How long the sampler itself waited for a connection at its last sample: near zero with one free, up to the 10 s acquire timeout when the pool is exhausted."
+      },
+      {
+       "id": 23,
+       "type": "row",
+       "title": "Product",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 24,
+       "type": "stat",
+       "title": "Accounts",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(carnet_users{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 25,
+       "type": "stat",
+       "title": "Vehicles",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 3,
+        "y": 43,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(carnet_vehicles{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 26,
+       "type": "stat",
+       "title": "Receipts waiting to be read",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 6,
+        "y": 43,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(carnet_attachments_unread{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 27,
+       "type": "stat",
+       "title": "Suggestions waiting for review",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 9,
+        "y": 43,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(carnet_template_suggestions_pending{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 28,
+       "type": "timeseries",
+       "title": "Sign-ins",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 43,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (provider, outcome) (increase(carnet_signins_total{namespace=\"carnet\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{provider}} · {{outcome}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Outcomes: ok, rejected (token didn't verify), refused (no invitation), not_configured, error.",
+       "interval": "5m"
+      },
+      {
+       "id": 29,
+       "type": "timeseries",
+       "title": "Receipts waiting / suggestions pending",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 12,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(carnet_attachments_unread{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "receipts waiting",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(carnet_template_suggestions_pending{namespace=\"carnet\"})",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "suggestions pending",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 30,
+       "type": "row",
+       "title": "MCP",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 31,
+       "type": "timeseries",
+       "title": "MCP calls by tool",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 14,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (tool) (increase(carnet_mcp_calls_total{namespace=\"carnet\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{tool}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "table",
+         "placement": "right",
+         "showLegend": true,
+         "calcs": [
+          "lastNotNull",
+          "max"
+         ]
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m"
+      },
+      {
+       "id": 32,
+       "type": "table",
+       "title": "MCP tools (over the selected time range)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 14,
+        "y": 52,
+        "w": 10,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (tool) (increase(carnet_mcp_calls_total{namespace=\"carnet\"}[$__range]))",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (tool) (increase(carnet_mcp_calls_total{namespace=\"carnet\",outcome=\"error\"}[$__range]))",
+         "refId": "B",
+         "editorMode": "code",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "align": "auto",
+          "filterable": true
+         }
+        },
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Calls"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "short"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Errors"
+          },
+          "properties": [
+           {
+            "id": "unit",
+            "value": "short"
+           }
+          ]
+         }
+        ]
+       },
+       "transformations": [
+        {
+         "id": "joinByField",
+         "options": {
+          "byField": "tool",
+          "mode": "outer"
+         }
+        },
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true,
+           "Time 1": true
+          },
+          "renameByName": {
+           "tool": "Tool",
+           "Value #A": "Calls",
+           "Value #B": "Errors"
+          },
+          "indexByName": {}
+         }
+        }
+       ],
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+         "show": false
+        },
+        "sortBy": [
+         {
+          "displayName": "Calls",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: carnet-dashboard-jobs
+  namespace: carnet
+  labels:
+    grafana_dashboard: "1"
+data:
+  carnet-jobs.json: |-
+    {
+     "uid": "carnet-jobs",
+     "title": "Carnet jobs & integrations",
+     "description": "Background jobs, connected-car accounts, calls to other services, push, battery monitors and Postgres.",
+     "tags": [
+      "carnet"
+     ],
+     "schemaVersion": 41,
+     "version": 1,
+     "editable": true,
+     "graphTooltip": 1,
+     "timezone": "browser",
+     "refresh": "1m",
+     "time": {
+      "from": "now-6h",
+      "to": "now"
+     },
+     "timepicker": {},
+     "fiscalYearStartMonth": 0,
+     "weekStart": "",
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       },
+       {
+        "datasource": {
+         "type": "prometheus",
+         "uid": "${datasource}"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "blue",
+        "name": "Deploys",
+        "expr": "max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"}) unless max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"} offset 5m)",
+        "titleFormat": "Deploy",
+        "textFormat": "{{version}}",
+        "step": "60s"
+       }
+      ]
+     },
+     "links": [
+      {
+       "type": "link",
+       "title": "Carnet overview",
+       "url": "/d/carnet-overview",
+       "icon": "dashboard",
+       "keepTime": true,
+       "includeVars": true,
+       "targetBlank": false
+      }
+     ],
+     "templating": {
+      "list": [
+       {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+         "selected": false,
+         "text": "Prometheus",
+         "value": "prometheus"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "options": [],
+        "refresh": 1,
+        "regex": ""
+       }
+      ]
+     },
+     "panels": [
+      {
+       "id": 33,
+       "type": "row",
+       "title": "Background jobs",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 34,
+       "type": "bargauge",
+       "title": "Time since last success, by job",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 8,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "time() - max by (job) (carnet_job_last_success_timestamp{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{job}}",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "min": 0,
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 7200
+           },
+           {
+            "color": "red",
+            "value": 10800
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "color",
+        "showUnfilled": true,
+        "namePlacement": "left"
+       },
+       "description": "connected_sync runs hourly (alert at 3 h); the others run when there is work, so a long time here can simply mean nothing to do. Empty after a restart until a job's first success."
+      },
+      {
+       "id": 35,
+       "type": "timeseries",
+       "title": "Job runs by outcome",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 16,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (job, outcome) (increase(carnet_job_runs_total{namespace=\"carnet\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{job}} · {{outcome}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "table",
+         "placement": "right",
+         "showLegend": true,
+         "calcs": [
+          "lastNotNull",
+          "max"
+         ]
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m"
+      },
+      {
+       "id": 36,
+       "type": "timeseries",
+       "title": "Job errors",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (job) (increase(carnet_job_runs_total{namespace=\"carnet\",outcome=\"error\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{job}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m"
+      },
+      {
+       "id": 37,
+       "type": "timeseries",
+       "title": "Job duration p95",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 10,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.95, sum by (le, job) (rate(carnet_job_duration_seconds_bucket{namespace=\"carnet\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{job}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Buckets 50 ms to 10 min."
+      },
+      {
+       "id": 38,
+       "type": "timeseries",
+       "title": "Job duration p50",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 10,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.50, sum by (le, job) (rate(carnet_job_duration_seconds_bucket{namespace=\"carnet\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{job}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 39,
+       "type": "row",
+       "title": "Connected cars",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 40,
+       "type": "timeseries",
+       "title": "Connected accounts by provider and state",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 10,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max by (provider, state) (carnet_connected_accounts{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{provider}} · {{state}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Counted after each hourly sync: ok, needs_login (the owner has to sign in again), failing."
+      },
+      {
+       "id": 41,
+       "type": "stat",
+       "title": "Accounts needing attention",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 10,
+        "y": 19,
+        "w": 6,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (provider) (max by (provider, state) (carnet_connected_accounts{namespace=\"carnet\",state!=\"ok\"}))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{provider}}",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Accounts in needs_login or failing, by provider."
+      },
+      {
+       "id": 42,
+       "type": "timeseries",
+       "title": "Account syncs by outcome",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 19,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (outcome) (increase(carnet_job_runs_total{namespace=\"carnet\",job=\"connected_account_sync\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{outcome}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "1h"
+      },
+      {
+       "id": 43,
+       "type": "row",
+       "title": "Outbound calls",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 44,
+       "type": "timeseries",
+       "title": "Calls by target",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (target) (rate(carnet_outbound_requests_total{namespace=\"carnet\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{target}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 45,
+       "type": "timeseries",
+       "title": "Failure ratio by target",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 28,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (target) (rate(carnet_outbound_requests_total{namespace=\"carnet\",outcome=~\"server_error|timeout|error\"}[$__rate_interval])) / sum by (target) (rate(carnet_outbound_requests_total{namespace=\"carnet\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{target}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0,
+         "max": 1
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "server_error, timeout and error, over all calls. client_error and not_found aren't failures of the other side."
+      },
+      {
+       "id": 46,
+       "type": "timeseries",
+       "title": "Latency p95 by target",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 28,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.95, sum by (le, target) (rate(carnet_outbound_request_duration_seconds_bucket{namespace=\"carnet\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{target}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Buckets 25 ms to 10 min."
+      },
+      {
+       "id": 47,
+       "type": "timeseries",
+       "title": "Calls by outcome",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 14,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (target, outcome) (increase(carnet_outbound_requests_total{namespace=\"carnet\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{target}} · {{outcome}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "table",
+         "placement": "right",
+         "showLegend": true,
+         "calcs": [
+          "lastNotNull",
+          "max"
+         ]
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m"
+      },
+      {
+       "id": 48,
+       "type": "timeseries",
+       "title": "Push notifications by outcome",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 14,
+        "y": 36,
+        "w": 10,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (outcome) (increase(carnet_push_total{namespace=\"carnet\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{outcome}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Per device: sent, removed (the token was dead) or failed.",
+       "interval": "5m"
+      },
+      {
+       "id": 49,
+       "type": "row",
+       "title": "Battery monitors",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 50,
+       "type": "stat",
+       "title": "Since last read",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 4,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "time() - max(carnet_bm7_last_visit_timestamp{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 600
+           },
+           {
+            "color": "red",
+            "value": 1800
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Since the collector last read any monitor (it visits each about every 2 minutes). The alert is 30 minutes."
+      },
+      {
+       "id": 51,
+       "type": "timeseries",
+       "title": "Monitors fresh / stale",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 4,
+        "y": 45,
+        "w": 6,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max by (state) (carnet_bm7_monitors{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{state}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "fresh"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "green"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "stale"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "orange"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Enabled monitors with (fresh) and without (stale) a reading in the last 30 minutes. A car that is away goes stale; the alert is any stale for an hour."
+      },
+      {
+       "id": 52,
+       "type": "timeseries",
+       "title": "Monitor visits by outcome",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 10,
+        "y": 45,
+        "w": 8,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (outcome) (increase(carnet_job_runs_total{namespace=\"carnet\",job=\"bm7_visit\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{outcome}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m"
+      },
+      {
+       "id": 53,
+       "type": "timeseries",
+       "title": "Visit duration",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 18,
+        "y": 45,
+        "w": 6,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.50, sum by (le) (rate(carnet_job_duration_seconds_bucket{namespace=\"carnet\",job=\"bm7_visit\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "p50",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.95, sum by (le) (rate(carnet_job_duration_seconds_bucket{namespace=\"carnet\",job=\"bm7_visit\"}[$__rate_interval])))",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "p95",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 54,
+       "type": "row",
+       "title": "Postgres (CloudNativePG)",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 55,
+       "type": "stat",
+       "title": "Instance",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 53,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "min(cnpg_collector_up{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ]
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 56,
+       "type": "stat",
+       "title": "Since last WAL archive",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 3,
+        "y": 53,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(cnpg_pg_stat_archiver_seconds_since_last_archival{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 600
+           },
+           {
+            "color": "red",
+            "value": 900
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "A segment is archived at least every 5 minutes; the alert is 15."
+      },
+      {
+       "id": 57,
+       "type": "stat",
+       "title": "Since last base backup",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 7,
+        "y": 53,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "time() - max(cnpg_collector_last_available_backup_timestamp{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 93600
+           },
+           {
+            "color": "red",
+            "value": 180000
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Daily at 03:30."
+      },
+      {
+       "id": 58,
+       "type": "stat",
+       "title": "Volume used (estimate)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 11,
+        "y": 53,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "(sum(cnpg_pg_database_size_bytes{namespace=\"carnet\"}) + sum(cnpg_collector_pg_wal{namespace=\"carnet\",value=\"size\"})) / sum(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=\"carnet\",persistentvolumeclaim=~\"carnet-db-.*\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.6
+           },
+           {
+            "color": "red",
+            "value": 0.8
+           }
+          ]
+         },
+         "decimals": 1
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Databases plus WAL over the volume's size. There are no kubelet volume metrics in this cluster, so this is an estimate that leaves out temporary files."
+      },
+      {
+       "id": 59,
+       "type": "stat",
+       "title": "Replication lag",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 15,
+        "y": 53,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(cnpg_pg_replication_lag{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 30
+           },
+           {
+            "color": "red",
+            "value": 60
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 60,
+       "type": "stat",
+       "title": "Archive failures (24 h)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 18,
+        "y": 53,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(cnpg_pg_stat_archiver_failed_count{namespace=\"carnet\"}[24h]))",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       }
+      },
+      {
+       "id": 61,
+       "type": "stat",
+       "title": "Pod restarts (24 h)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 21,
+        "y": 53,
+        "w": 3,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"carnet\"}[24h]))",
+         "refId": "A",
+         "editorMode": "code",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Every container in the carnet namespace."
+      },
+      {
+       "id": 62,
+       "type": "timeseries",
+       "title": "Database size",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 57,
+        "w": 12,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (datname) (cnpg_pg_database_size_bytes{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{datname}}",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(cnpg_collector_pg_wal{namespace=\"carnet\",value=\"size\"})",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "WAL",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "bytes",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 63,
+       "type": "timeseries",
+       "title": "Seconds since last WAL archive",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 57,
+        "w": 12,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max(cnpg_pg_stat_archiver_seconds_since_last_archival{namespace=\"carnet\"})",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "since last archive",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      }
+     ]
+    }
