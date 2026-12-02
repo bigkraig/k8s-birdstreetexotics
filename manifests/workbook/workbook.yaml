@@ -5,7 +5,8 @@
 # (only config.toml is file-mounted). Intra-tenant api→db is allowed by rel-workbook-postgresql (root netpol).
 # AUTH: both / (web) and /v1 (api) behind the WORKBOOK-ONLY Sign in with Apple gate
 #   (root manifests/auth-gate-workbook.yaml → middleware kube-system-oauth-auth-workbook), not the
-#   domain-wide Pocket ID gate. Allowed users = that gate's email allowlist ConfigMap.
+#   domain-wide Pocket ID gate. The gate only says who is asking; allowed users = [access] owners below
+#   plus the invitations they manage in the app.
 # workbook-web: NEXT_PUBLIC_API_HOST is baked at build time — build with
 #   NEXT_PUBLIC_API_HOST=https://workbook.birdstreetexotics.com (web/.env) and bump the tag below.
 # Both Kata microVMs (memory limits set — Kata OOM-kills without one). SECRETS (SealedSecrets, sealed
@@ -53,6 +54,12 @@ data:
     [api]
     bind_address = "0.0.0.0:3030"
     host = "https://workbook.birdstreetexotics.com"
+
+    # WHO GETS IN. The Apple sign-in gate lets any Apple ID through and forwards its address; the API
+    # serves only these owners and the people they invite (web /people, app Settings → People).
+    # Never leave this empty: without owners the API serves everyone the gate lets through.
+    [access]
+    owners = ["kraig@bigkraig.com"]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -76,7 +83,7 @@ spec:
         - name: registry-creds
       containers:
         - name: workbook-api
-          image: &api-image registry.bigkraig.com/workbook-api:0.1.39@sha256:ba47a41b0c2726a11daedbef28b74eede4bbfc08fc32cd1c43cc43c0f7684e3f
+          image: &api-image registry.bigkraig.com/workbook-api:0.1.40@sha256:0015793eafe23ce6ebb4dba39a70f34bd2835512f287287b6ae3aa30e3c5951d
           env:
             - name: WORKBOOK_DATABASE_URL
               valueFrom: { secretKeyRef: { name: workbook-db-app, key: uri } }
@@ -144,7 +151,7 @@ spec:
         - name: registry-creds
       containers:
         - name: workbook-web
-          image: registry.bigkraig.com/workbook-web:0.2.34@sha256:96ac2a0d61ad1cc83b087b4fc094feb3f79b9f319296180ce672e947d75bbee3
+          image: registry.bigkraig.com/workbook-web:0.2.35@sha256:778573f90bde703e86fa2f6e6b386be509186d25836e17652bfe5a5e23f4257f
           resources:
             requests: { cpu: 50m, memory: 256Mi }
             limits:   { memory: 1Gi }
