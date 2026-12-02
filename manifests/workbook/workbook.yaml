@@ -144,7 +144,7 @@ spec:
         - name: registry-creds
       containers:
         - name: workbook-web
-          image: registry.bigkraig.com/workbook-web:0.2.33@sha256:85a7c6814d00b7bee160ac0ca21bc0f8b2179157180b2b68c130a5299edae92f
+          image: registry.bigkraig.com/workbook-web:0.2.34@sha256:96ac2a0d61ad1cc83b087b4fc094feb3f79b9f319296180ce672e947d75bbee3
           resources:
             requests: { cpu: 50m, memory: 256Mi }
             limits:   { memory: 1Gi }
