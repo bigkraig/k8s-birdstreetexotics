@@ -32,6 +32,8 @@ data:
   CARNET_CORS_ORIGINS: "https://carnet.birdstreetexotics.com"
   CARNET_ANTHROPIC_MODEL: "claude-sonnet-5-5"
   CARNET_LOG_FORMAT: "json"
+  # Traces to Tempo (OTLP over gRPC); nothing is exported without it. CARNET_TRACE_SAMPLE (0 to 1) keeps a share.
+  CARNET_OTLP_ENDPOINT: "http://tempo.monitoring.svc:4317"
   RUST_LOG: "info,tower_http=info,sqlx=warn"
   # iOS push (battery alerts). The .p8 key is APNS_KEY in the carnet-apns SealedSecret; the key belongs to the
   # Bird Street Exotics team, so it works for every app of that team (Spotter uses the same key).
@@ -79,7 +81,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-api
-          image: registry.bigkraig.com/carnet-api@sha256:fec9ed3b77983d57f1705082bee8aff336005ea5a577ed0b1c1f71526f98cfeb
+          image: registry.bigkraig.com/carnet-api@sha256:000a85382f37625e82dca9ee6d01826d871afc8cd2835aae8b5c2af464190e56
           envFrom:
             - configMapRef: { name: carnet-api-config }
           env:
@@ -150,7 +152,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-web
-          image: registry.bigkraig.com/carnet-web@sha256:ff25363b439030e0a0fd76700f370e87f1aca7f60b72a4027e1fedd8347f4285
+          image: registry.bigkraig.com/carnet-web@sha256:e3191297a305aafd46c84de14b531fb11208137fc993308ac1f00d85d6d53812
           env:
             # Auth.js sign-in (see README "Authentication"). The web is Apple-only: Pocket ID is left unset here
             # on purpose, so the sign-in page offers nothing but Sign in with Apple. (To bring Pocket ID back, set
@@ -334,6 +336,7 @@ data:
   CARNET_APNS_TOPIC: "com.birdstreetexotics.carnet"
   CARNET_TIMEZONE: "America/Los_Angeles"
   CARNET_LOG_FORMAT: "json"
+  CARNET_OTLP_ENDPOINT: "http://tempo.monitoring.svc:4317"   # traces to Tempo, as the API
   RUST_LOG: "info,sqlx=warn"
 ---
 apiVersion: apps/v1
@@ -361,7 +364,7 @@ spec:
         - name: registry-creds
       containers:
         - name: collector
-          image: registry.bigkraig.com/carnet-api@sha256:fec9ed3b77983d57f1705082bee8aff336005ea5a577ed0b1c1f71526f98cfeb
+          image: registry.bigkraig.com/carnet-api@sha256:000a85382f37625e82dca9ee6d01826d871afc8cd2835aae8b5c2af464190e56
           args: ["bm7-collector"]
           envFrom:
             - configMapRef: { name: carnet-bm7-config }
