@@ -50,6 +50,14 @@ data:
     loki.process "pods" {
       forward_to = [loki.write.loki.receiver]
 
+      // A pod's log is read from its first line, however old. Loki refuses lines from before its schema starts
+      // (2026-12-01, apps/loki.yaml) or more than a week old, and a refused line takes its whole batch with it,
+      // current lines included. So yesterday's lines and older never leave here.
+      stage.drop {
+        older_than          = "24h"
+        drop_counter_reason = "too_old"
+      }
+
       // A line that isn't JSON passes through untouched (the web's server logs are plain text for now).
       // Carnet's API logs: {"timestamp":…,"level":"INFO","fields":{"message":…,"request_id":…},"spans":[…]}.
       stage.json {
