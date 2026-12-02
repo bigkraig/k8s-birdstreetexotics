@@ -57,7 +57,7 @@ data:
 
     # WHO GETS IN. The Apple sign-in gate lets any Apple ID through and forwards its address; the API
     # serves only these owners and the people they invite (web /people, app Settings → People).
-    # Never leave this empty: without owners the API serves everyone the gate lets through.
+    # Never leave this empty: without owners the API locks everyone out (403), owners included.
     [access]
     owners = ["kraig@bigkraig.com"]
 ---
@@ -83,7 +83,7 @@ spec:
         - name: registry-creds
       containers:
         - name: workbook-api
-          image: &api-image registry.bigkraig.com/workbook-api:0.1.40@sha256:0015793eafe23ce6ebb4dba39a70f34bd2835512f287287b6ae3aa30e3c5951d
+          image: &api-image registry.bigkraig.com/workbook-api:0.1.41@sha256:d39bae433d7fca9ee74031bfe37c4ba870ef2942421e6d6be940aa8fd898e392
           env:
             - name: WORKBOOK_DATABASE_URL
               valueFrom: { secretKeyRef: { name: workbook-db-app, key: uri } }
