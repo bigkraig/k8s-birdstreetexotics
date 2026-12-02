@@ -83,7 +83,7 @@ spec:
         - name: registry-creds
       containers:
         - name: workbook-api
-          image: &api-image registry.bigkraig.com/workbook-api:0.1.41@sha256:d39bae433d7fca9ee74031bfe37c4ba870ef2942421e6d6be940aa8fd898e392
+          image: &api-image registry.bigkraig.com/workbook-api:0.1.42@sha256:bbcd62ea3f44a9f8a0989411bf903de5d07457fd1ceb09f7bccef100e7fdc49b
           env:
             - name: WORKBOOK_DATABASE_URL
               valueFrom: { secretKeyRef: { name: workbook-db-app, key: uri } }
@@ -92,12 +92,20 @@ spec:
             limits:   { memory: 1Gi }        # Kata sizes the VM to this; without it the guest OOM-kills
           ports:
             - { name: http, containerPort: 3030 }
+            # /metrics for Prometheus (monitoring.yaml's PodMonitor). In no Service and no Ingress.
+            - { name: metrics, containerPort: 9090 }
           volumeMounts:
             - { name: config, mountPath: /data/config.toml, subPath: config.toml }
+          # /healthz says the process answers; it doesn't touch the database (the API serves, and reports, with it down).
           readinessProbe:
-            tcpSocket: { port: 3030 }
-            initialDelaySeconds: 10
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
             periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 4
       # `workbook api` deliberately doesn't migrate (it must boot with the DB down), so schema
       # changes run here first: a new pod only starts serving once its migrations are applied
       # (0.1.37 went live querying a column that didn't exist yet). If the DB is unreachable this
@@ -151,7 +159,7 @@ spec:
         - name: registry-creds
       containers:
         - name: workbook-web
-          image: registry.bigkraig.com/workbook-web:0.2.35@sha256:778573f90bde703e86fa2f6e6b386be509186d25836e17652bfe5a5e23f4257f
+          image: registry.bigkraig.com/workbook-web:0.2.36@sha256:8c1678921c51cebf1c4e3b1370f7e8c89fc5d2bc4af4ec441cfd473ca8b62784
           resources:
             requests: { cpu: 50m, memory: 256Mi }
             limits:   { memory: 1Gi }

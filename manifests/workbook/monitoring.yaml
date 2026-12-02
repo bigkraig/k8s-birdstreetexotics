@@ -1,0 +1,219 @@
+# Workbook monitoring: the scrape, the site probe and the alerts. The dashboard is dashboard.yaml (generated in the
+# workbook repo, deploy/monitoring/dashboard.py) and the alerts on logs are monitoring-logs.yaml.
+# The tenant's Prometheus (apps/monitoring.yaml) picks up PodMonitors, Probes and PrometheusRules from every namespace
+# with no label needed. Alerts go Alertmanager → ntfy topic `alerts`; the bridge prints each rule's `summary` and
+# `description`.
+#
+# /metrics is the API's second listener (WORKBOOK_METRICS_ADDR, :9090). It is scraped pod by pod (PodMonitor), so the
+# port is in no Service and no Ingress can reach it. The platform already lets Prometheus scrape pods.
+# No kubelet/cadvisor here (vcluster): nothing below uses container_* or kubelet_volume_* metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: workbook-api
+  namespace: workbook
+spec:
+  selector:
+    matchLabels: { app: workbook-api }
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+---
+# The site as a visitor gets it: through Traefik, the domain's certificate and the sign-in gate. Nobody is signed in
+# here, so the right answer is the gate's redirect to Apple (module http_gate: a 302, not followed). That the web and
+# API pods behind the gate are up is covered by the deployment and scrape alerts below.
+# Uses the tenant's blackbox exporter (namespace monitoring). Series carry job="workbook-site", namespace="workbook".
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: workbook-site
+  namespace: workbook
+spec:
+  jobName: workbook-site
+  interval: 30s
+  scrapeTimeout: 15s
+  module: http_gate
+  prober:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - https://workbook.birdstreetexotics.com/
+---
+# ALERTS. Severities as the stack's own rules use them (critical | warning); everything routes to ntfy. Every rule has
+# `summary` (the notification's title) and `description` (its body). `namespace: workbook` is set on each so
+# Alertmanager groups them together (group_by alertname, namespace), also for rules whose expression has no labels left.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: workbook
+  namespace: workbook
+spec:
+  groups:
+    - name: workbook.api
+      rules:
+        - alert: WorkbookApiDown
+          # absent(… == 1) is true both when the scrape fails and when there is no pod to scrape at all.
+          expr: absent(up{job="workbook/workbook-api"} == 1)
+          for: 2m
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "Workbook API is down"
+            description: "Prometheus has had no workbook-api pod answering /metrics on :9090 for 2 minutes."
+        - alert: WorkbookNoAvailableReplicas
+          expr: kube_deployment_status_replicas_available{namespace="workbook", deployment=~"workbook-api|workbook-web"} == 0
+          for: 2m
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "{{ $labels.deployment }} has no available replicas"
+            description: "Deployment {{ $labels.deployment }} has had no available pod for 2 minutes."
+        - alert: WorkbookHighErrorRate
+          # The second half keeps a handful of requests at night from paging: at least 15 requests in the 5 minutes.
+          expr: |
+            sum(rate(workbook_http_requests_total{namespace="workbook", status=~"5.."}[5m]))
+              / sum(rate(workbook_http_requests_total{namespace="workbook"}[5m])) > 0.02
+            and
+            sum(rate(workbook_http_requests_total{namespace="workbook"}[5m])) > 0.05
+          for: 5m
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "Workbook API is answering 5xx"
+            description: "{{ $value | humanizePercentage }} of API requests failed with a 5xx over the last 5 minutes."
+        - alert: WorkbookSlowRequests
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(workbook_http_request_duration_seconds_bucket{namespace="workbook"}[10m]))) > 1.5
+            and
+            sum(rate(workbook_http_request_duration_seconds_count{namespace="workbook"}[10m])) > 0.05
+          for: 10m
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook API is slow"
+            description: "The 95th percentile request time has been {{ $value | humanizeDuration }} (over 1.5 s) for 10 minutes."
+        - alert: WorkbookPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="workbook"}[1h]) > 1.5
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "{{ $labels.pod }} keeps restarting"
+            description: "Container {{ $labels.container }} in {{ $labels.pod }} restarted {{ $value | printf \"%.0f\" }} times in the last hour."
+        - alert: WorkbookDatabaseUnreachable
+          # The API keeps running without its database (every content request then fails), so this is how it shows.
+          expr: min(workbook_db_up{namespace="workbook"}) == 0
+          for: 2m
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "Workbook API can't reach its database"
+            description: "The API has failed to get a database connection for 2 minutes; every page that needs content is failing."
+        - alert: WorkbookDbPoolExhausted
+          expr: |
+            (workbook_db_pool_idle{namespace="workbook"} == 0 and workbook_db_pool_size{namespace="workbook"} >= workbook_db_pool_max{namespace="workbook"})
+            or
+            (workbook_db_pool_acquire_seconds{namespace="workbook"} > 1 and workbook_db_up{namespace="workbook"} == 1)
+          for: 5m
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook's database pool is exhausted"
+            description: "{{ $labels.pod }} has had every database connection in use, or waited over a second for one, for 5 minutes."
+    - name: workbook.access
+      rules:
+        - alert: WorkbookLockedOut
+          # The API refuses everyone when [access] owners is empty (workbook-api-config).
+          expr: sum(increase(workbook_access_total{namespace="workbook", outcome="locked"}[10m])) > 0
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "Workbook is locked: no owner is configured"
+            description: "The API turned away {{ $value | printf \"%.0f\" }} request(s) in the last 10 minutes because its configuration names no owner. Nobody can get in until [access] owners is set."
+        - alert: WorkbookRequestsWithoutIdentity
+          # Every request through the sign-in gate carries the signed-in address. One without it came around the gate,
+          # or the gate stopped forwarding the header.
+          expr: sum(increase(workbook_access_total{namespace="workbook", outcome="unknown"}[15m])) > 5
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook API is getting requests with no signed-in address"
+            description: "{{ $value | printf \"%.0f\" }} request(s) in the last 15 minutes reached the API without the sign-in gate's identity header and were refused. The gate may have stopped forwarding it, or something is reaching the API around the gate."
+        - alert: WorkbookUninvitedVisitors
+          expr: sum(increase(workbook_access_total{namespace="workbook", outcome="stranger"}[1h])) > 30
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Someone who isn't invited keeps trying Workbook"
+            description: "{{ $value | printf \"%.0f\" }} request(s) in the last hour came from signed-in addresses that aren't on the list. If it is someone you know, invite them in People."
+    - name: workbook.site
+      rules:
+        - alert: WorkbookSiteDown
+          # up == 0 is the probe itself not answering (the blackbox exporter is down), which is just as blind.
+          expr: probe_success{job="workbook-site"} == 0 or up{job="workbook-site"} == 0
+          for: 3m
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "Workbook is unreachable"
+            description: "{{ $labels.instance }} has failed its probe from inside the cluster for 3 minutes (no answer, a bad certificate, or the sign-in gate not redirecting)."
+        - alert: WorkbookSiteProbeMissing
+          expr: absent(probe_success{job="workbook-site"})
+          for: 10m
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook's site probe is missing"
+            description: "Prometheus has no result for the workbook-site probe: the Probe or the blackbox exporter is gone."
+        - alert: WorkbookCertificateExpiring
+          expr: (probe_ssl_earliest_cert_expiry{job="workbook-site"} - time()) / 86400 < 14
+          for: 1h
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook's TLS certificate expires soon"
+            description: "The certificate served at {{ $labels.instance }} expires in {{ $value | printf \"%.0f\" }} days."
+    - name: workbook.postgres
+      rules:
+        - alert: WorkbookDbDown
+          expr: absent(cnpg_collector_up{namespace="workbook"} == 1)
+          for: 2m
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "Workbook's Postgres is down"
+            description: "No workbook-db instance has reported itself up for 2 minutes."
+        - alert: WorkbookDbVolumeFilling
+          # No kubelet volume metrics here, so "used" is the databases plus the WAL directory over the PVC's size
+          # (the claim is named after its pod). An estimate: temporary files and logs aren't counted.
+          expr: |
+            (
+              sum by (namespace, pod) (cnpg_pg_database_size_bytes{namespace="workbook"})
+              + on (namespace, pod) sum by (namespace, pod) (cnpg_collector_pg_wal{namespace="workbook", value="size"})
+            )
+            / on (namespace, pod)
+            max by (namespace, pod) (label_replace(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace="workbook"}, "pod", "$1", "persistentvolumeclaim", "(.+)"))
+            > 0.8
+          for: 15m
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook's Postgres volume is over 80 % full"
+            description: "{{ $labels.pod }}: databases and WAL fill {{ $value | humanizePercentage }} of the volume."
+    - name: workbook.clients
+      rules:
+        - alert: WorkbookClientCrash
+          # increase() needs two samples, so a counter that first appears already at 1 (the first crash since the API
+          # started) shows no increase. The second half catches that: a series that wasn't there 30 minutes ago. It is
+          # matched series by series (pod included) before summing, so a new pod's first crash isn't hidden by the
+          # old pod's series.
+          expr: |
+            sum by (client, kind) (increase(workbook_client_events_total{namespace="workbook", kind=~"crash|hang"}[30m])) > 0
+            or
+            sum by (client, kind) (
+              workbook_client_events_total{namespace="workbook", kind=~"crash|hang"}
+              unless workbook_client_events_total{namespace="workbook", kind=~"crash|hang"} offset 30m
+            ) > 0
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook {{ $labels.client }} app reported a {{ $labels.kind }}"
+            description: "The {{ $labels.client }} app reported {{ $value | printf \"%.0f\" }} {{ $labels.kind }} event(s) in the last 30 minutes. See the Workbook dashboard, Web and iPhone."
+        - alert: WorkbookClientErrorsHigh
+          # The second half, as above: a burst that creates the counter isn't an increase yet.
+          expr: |
+            sum by (client) (increase(workbook_client_events_total{namespace="workbook", kind=~"error|api_error"}[15m])) > 20
+            or
+            sum by (client) (
+              workbook_client_events_total{namespace="workbook", kind=~"error|api_error"}
+              unless workbook_client_events_total{namespace="workbook", kind=~"error|api_error"} offset 15m
+            ) > 20
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook {{ $labels.client }} app is reporting many errors"
+            description: "The {{ $labels.client }} app reported {{ $value | printf \"%.0f\" }} errors and failed API calls in the last 15 minutes (over 20)."

@@ -5,7 +5,7 @@
 #   alloy   -> loki :3100            (push)
 #   grafana -> loki :3100            (queries)
 #   grafana -> tempo :3200           (queries)
-#   carnet-api (namespace carnet) -> tempo :4317, :4318   (OTLP)
+#   carnet-api, carnet-bm7-collector (namespace carnet) -> tempo :4317, :4318   (OTLP)
 #   loki    -> alertmanager :9093    (the ruler's alerts)
 # Already allowed by the platform: DNS, every pod -> the Kubernetes API (Alloy reads pod logs there), and
 # Prometheus scraping any pod (the three ServiceMonitors).
@@ -65,8 +65,8 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: carnet
           podSelector:
-            matchLabels:
-              app: carnet-api
+            matchExpressions:
+              - { key: app, operator: In, values: [carnet-api, carnet-bm7-collector] }
       ports:
         - { protocol: TCP, port: 4317 }
         - { protocol: TCP, port: 4318 }

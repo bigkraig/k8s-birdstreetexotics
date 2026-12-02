@@ -10,8 +10,9 @@
 # Chart: the OSS Loki chart moved from grafana/helm-charts to grafana-community/helm-charts in March 2026 (the old
 # repo's chart is now for Grafana Enterprise Logs), so this is the community one.
 #
-# Alerts on logs: the ruler runs inside the same process and reads rule files from /rules/fake, which is the
-# ConfigMap `loki-rules-carnet` (manifests/carnet/monitoring-logs.yaml; optional, so Loki starts without it). It
+# Alerts on logs: the ruler runs inside the same process and reads rule files from /rules/fake, which holds
+# every app's rule ConfigMap (`loki-rules-carnet`, `loki-rules-workbook`: each app's monitoring-logs.yaml; optional,
+# so Loki starts without them). To add an app, add its ConfigMap to the projected volume below. It
 # re-reads them every minute, so a rule change needs no restart. Firing alerts go to the stack's Alertmanager → ntfy.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -78,12 +79,14 @@ spec:
             storageClass: ssd-block
             size: 20Gi
           extraVolumes:
-            - name: rules-carnet
-              configMap:
-                name: loki-rules-carnet
-                optional: true
+            # One directory of rule files from every app's ConfigMap (each optional, so Loki starts without them).
+            - name: rules
+              projected:
+                sources:
+                  - configMap: { name: loki-rules-carnet, optional: true }
+                  - configMap: { name: loki-rules-workbook, optional: true }
           extraVolumeMounts:
-            - name: rules-carnet
+            - name: rules
               mountPath: /rules/fake
               readOnly: true
         # The chart's other modes default to replicas; only the single binary runs here.

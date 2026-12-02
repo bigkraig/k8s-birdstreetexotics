@@ -55,6 +55,16 @@ data:
           preferred_ip_protocol: ip4
           follow_redirects: true          # / answers 307 → /signin when nobody is signed in
           fail_if_not_ssl: true
+      # A site behind a sign-in gate, probed with nobody signed in: the gate's redirect is the healthy answer.
+      # (Workbook's Probe, manifests/workbook/monitoring.yaml.)
+      http_gate:
+        prober: http
+        timeout: 10s
+        http:
+          preferred_ip_protocol: ip4
+          follow_redirects: false
+          valid_status_codes: [302]
+          fail_if_not_ssl: true
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -69,7 +79,7 @@ spec:
     metadata:
       labels: { app: blackbox-exporter }
       # Bump to roll the pod after the ConfigMap changes (the exporter reads it at start).
-      annotations: { carnet.birdstreetexotics.com/config-rev: "1" }
+      annotations: { carnet.birdstreetexotics.com/config-rev: "2" }
     spec:
       securityContext:
         runAsNonRoot: true

@@ -1,0 +1,34 @@
+# Workbook alerts on logs. Loki's ruler (apps/loki.yaml) reads this ConfigMap as rule files: it is mounted under
+# /rules/fake ("fake" is Loki's tenant when auth is off) and re-read every minute, so a change here needs no restart.
+# It lives in `monitoring` because a pod can only mount a ConfigMap of its own namespace.
+# Alerts go to the same Alertmanager → ntfy topic `alerts` as monitoring.yaml, with the same `summary` + `description`
+# annotations and severity/namespace labels.
+#
+# Labels come from Alloy (manifests/monitoring/alloy-config.yaml): namespace, app, pod, container and a lower-cased
+# `level` on JSON lines (the API's; the web's server logs are plain text).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-workbook
+  namespace: monitoring
+data:
+  workbook.yaml: |
+    groups:
+      - name: workbook.logs
+        interval: 1m
+        rules:
+          - alert: WorkbookPanic
+            # A Rust panic prints "thread '…' panicked at src/…" whether or not it also goes through the logger.
+            expr: sum by (app) (count_over_time({namespace="workbook"} |= "panicked at" [5m])) > 0
+            labels: { severity: critical, namespace: workbook }
+            annotations:
+              summary: "{{ $labels.app }} panicked"
+              description: "{{ $labels.app }} logged {{ $value }} panic line(s) in the last 5 minutes. Search Loki for: {namespace=\"workbook\"} |= \"panicked at\""
+          - alert: WorkbookErrorLogs
+            # More than 5 ERROR lines a minute, sustained for 10 minutes.
+            expr: sum by (app) (count_over_time({namespace="workbook", level="error"}[1m])) > 5
+            for: 10m
+            labels: { severity: warning, namespace: workbook }
+            annotations:
+              summary: "{{ $labels.app }} is logging errors"
+              description: "{{ $labels.app }} has logged more than 5 ERROR lines a minute for 10 minutes ({{ $value }} in the last minute)."
