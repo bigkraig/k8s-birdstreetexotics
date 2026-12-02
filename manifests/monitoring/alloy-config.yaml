@@ -1,0 +1,91 @@
+# Alloy's pipeline (apps/alloy.yaml mounts this ConfigMap; its reloader sidecar picks up changes without a restart).
+# Pod logs → labels → Loki. See apps/alloy.yaml for what becomes a label and what never does.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alloy-config
+  namespace: monitoring
+data:
+  config.alloy: |
+    logging {
+      level  = "info"
+      format = "logfmt"
+    }
+
+    // Every pod in every namespace of this vcluster.
+    discovery.kubernetes "pods" {
+      role = "pod"
+    }
+
+    discovery.relabel "pods" {
+      targets = discovery.kubernetes.pods.targets
+
+      rule {
+        source_labels = ["__meta_kubernetes_namespace"]
+        target_label  = "namespace"
+      }
+      // app = app.kubernetes.io/name, else the pod's `app` label: the first of the two that isn't empty.
+      rule {
+        source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_label_app"]
+        separator     = ";"
+        regex         = ";*([^;]+).*"
+        target_label  = "app"
+      }
+      rule {
+        source_labels = ["__meta_kubernetes_pod_name"]
+        target_label  = "pod"
+      }
+      rule {
+        source_labels = ["__meta_kubernetes_pod_container_name"]
+        target_label  = "container"
+      }
+    }
+
+    // Follows each container's log through the Kubernetes API (no files, no node access).
+    loki.source.kubernetes "pods" {
+      targets    = discovery.relabel.pods.output
+      forward_to = [loki.process.pods.receiver]
+    }
+
+    loki.process "pods" {
+      forward_to = [loki.write.loki.receiver]
+
+      // A line that isn't JSON passes through untouched (the web's server logs are plain text for now).
+      // Carnet's API logs: {"timestamp":…,"level":"INFO","fields":{"message":…,"request_id":…},"spans":[…]}.
+      stage.json {
+        expressions = {
+          level      = "level",
+          request_id = "request_id || fields.request_id || span.request_id || spans[0].request_id",
+          trace_id   = "trace_id || fields.trace_id || span.trace_id || spans[0].trace_id",
+        }
+      }
+
+      // Only a known level becomes a label; anything else (a number, a made-up word) is left out.
+      stage.template {
+        source   = "level"
+        template = `{{ $l := ToLower (printf "%v" .Value) }}{{ if eq $l "warning" }}warn{{ else if or (eq $l "trace") (eq $l "debug") (eq $l "info") (eq $l "warn") (eq $l "error") (eq $l "fatal") }}{{ $l }}{{ end }}`
+      }
+      stage.labels {
+        values = { level = "" }
+      }
+      stage.match {
+        selector = `{level!~"trace|debug|info|warn|error|fatal"}`
+        stage.label_drop {
+          values = ["level"]
+        }
+      }
+
+      // Kept with the line, searchable (`| request_id="…"`), never indexed.
+      stage.structured_metadata {
+        values = {
+          request_id = "",
+          trace_id   = "",
+        }
+      }
+    }
+
+    loki.write "loki" {
+      endpoint {
+        url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
+      }
+    }

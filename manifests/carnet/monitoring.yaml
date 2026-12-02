@@ -1,4 +1,4 @@
-# Carnet monitoring (docs/specs/observability.md, section 1): scrapes, alerts, the site probe and two Grafana dashboards.
+# Carnet monitoring (docs/specs/observability.md, section 1): scrapes, alerts, the site probe and three Grafana dashboards.
 # The tenant's Prometheus (apps/monitoring.yaml) picks up PodMonitors, Probes and PrometheusRules from every namespace
 # with no label needed, and Grafana's sidecar reads ConfigMaps labelled grafana_dashboard: "1" from every namespace.
 # Alerts go Alertmanager → ntfy topic `alerts`; the bridge prints each rule's `summary` and `description`.
@@ -345,6 +345,37 @@ spec:
           annotations:
             summary: "Carnet's Postgres volume is over 80 % full"
             description: "{{ $labels.pod }}: databases and WAL fill {{ $value | humanizePercentage }} of the volume."
+    - name: carnet.clients
+      rules:
+        - alert: CarnetClientCrash
+          # increase() needs two samples, so a counter that first appears already at 1 (the first crash since the API
+          # started) shows no increase. The second half catches that: a series that wasn't there 30 minutes ago. It is
+          # matched series by series (pod included) before summing, so a new pod's first crash isn't hidden by the
+          # old pod's series.
+          expr: |
+            sum by (client, kind) (increase(carnet_client_events_total{namespace="carnet", kind=~"crash|hang"}[30m])) > 0
+            or
+            sum by (client, kind) (
+              carnet_client_events_total{namespace="carnet", kind=~"crash|hang"}
+              unless carnet_client_events_total{namespace="carnet", kind=~"crash|hang"} offset 30m
+            ) > 0
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet {{ $labels.client }} app reported a {{ $labels.kind }}"
+            description: "The {{ $labels.client }} app reported {{ $value | printf \"%.0f\" }} {{ $labels.kind }} event(s) in the last 30 minutes. See the Carnet clients dashboard."
+        - alert: CarnetClientErrorsHigh
+          # The second half, as above: a burst that creates the counter isn't an increase yet.
+          expr: |
+            sum by (client) (increase(carnet_client_events_total{namespace="carnet", kind=~"error|api_error"}[15m])) > 20
+            or
+            sum by (client) (
+              carnet_client_events_total{namespace="carnet", kind=~"error|api_error"}
+              unless carnet_client_events_total{namespace="carnet", kind=~"error|api_error"} offset 15m
+            ) > 20
+          labels: { severity: warning, namespace: carnet }
+          annotations:
+            summary: "Carnet {{ $labels.client }} app is reporting many errors"
+            description: "The {{ $labels.client }} app reported {{ $value | printf \"%.0f\" }} errors and failed API calls in the last 15 minutes (over 20)."
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -4312,6 +4343,1341 @@ data:
          "sort": "desc"
         }
        }
+      }
+     ]
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: carnet-dashboard-clients
+  namespace: carnet
+  labels:
+    grafana_dashboard: "1"
+data:
+  carnet-clients.json: |-
+    {
+     "uid": "carnet-clients",
+     "title": "Carnet clients",
+     "description": "What the web and the iPhone app report about themselves: errors, crashes, hangs, failed API calls and web vitals.",
+     "tags": [
+      "carnet"
+     ],
+     "schemaVersion": 41,
+     "version": 1,
+     "editable": true,
+     "graphTooltip": 1,
+     "timezone": "browser",
+     "refresh": "1m",
+     "time": {
+      "from": "now-6h",
+      "to": "now"
+     },
+     "timepicker": {},
+     "fiscalYearStartMonth": 0,
+     "weekStart": "",
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       },
+       {
+        "datasource": {
+         "type": "prometheus",
+         "uid": "${datasource}"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "blue",
+        "name": "Deploys",
+        "expr": "max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"}) unless max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"} offset 5m)",
+        "titleFormat": "Deploy",
+        "textFormat": "{{version}}",
+        "step": "60s"
+       }
+      ]
+     },
+     "links": [
+      {
+       "type": "link",
+       "title": "Carnet overview",
+       "url": "/d/carnet-overview",
+       "icon": "dashboard",
+       "keepTime": true,
+       "includeVars": true,
+       "targetBlank": false
+      },
+      {
+       "type": "link",
+       "title": "Carnet jobs & integrations",
+       "url": "/d/carnet-jobs",
+       "icon": "dashboard",
+       "keepTime": true,
+       "includeVars": true,
+       "targetBlank": false
+      }
+     ],
+     "templating": {
+      "list": [
+       {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+         "selected": false,
+         "text": "Prometheus",
+         "value": "prometheus"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "options": [],
+        "refresh": 1,
+        "regex": ""
+       }
+      ]
+     },
+     "panels": [
+      {
+       "id": 70,
+       "type": "row",
+       "title": "Reports from the apps",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 71,
+       "type": "stat",
+       "title": "Crashes",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 4,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_client_events_total{namespace=\"carnet\",kind=\"crash\"}[$__range])) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Crash reports from the web and the iPhone app over the selected time range. The CarnetClientCrash alert fires on any in 30 minutes."
+      },
+      {
+       "id": 72,
+       "type": "stat",
+       "title": "Hangs",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 4,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_client_events_total{namespace=\"carnet\",kind=\"hang\"}[$__range])) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Hang reports (the app stopped responding) over the selected time range. Counted with crashes by the CarnetClientCrash alert."
+      },
+      {
+       "id": 73,
+       "type": "stat",
+       "title": "Errors",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_client_events_total{namespace=\"carnet\",kind=\"error\"}[$__range])) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Errors the apps caught and reported over the selected time range."
+      },
+      {
+       "id": 74,
+       "type": "stat",
+       "title": "API errors seen by clients",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_client_events_total{namespace=\"carnet\",kind=\"api_error\"}[$__range])) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "API calls that failed as the apps saw them over the selected time range, including ones that never reached the API. The alert is more than 20 errors and API errors in 15 minutes."
+      },
+      {
+       "id": 75,
+       "type": "stat",
+       "title": "Vitals samples",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "(sum(increase(carnet_client_vital_seconds_count{namespace=\"carnet\"}[$__range])) or vector(0)) + (sum(increase(carnet_client_cls_count{namespace=\"carnet\"}[$__range])) or vector(0))",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "blue",
+            "value": null
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "LCP, INP and CLS measurements received over the selected time range. With few samples the p75 panels below say little."
+      },
+      {
+       "id": 76,
+       "type": "stat",
+       "title": "Rate-limited reports",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_http_requests_total{namespace=\"carnet\",route=\"/v1/client-events\",status=\"429\"}[$__range])) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         },
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Reports the API refused with 429 over the selected time range: a client is sending more than the limit allows, and what it sent is not counted above."
+      },
+      {
+       "id": 77,
+       "type": "timeseries",
+       "title": "Events per minute by client and kind",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 16,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (client, kind) (rate(carnet_client_events_total{namespace=\"carnet\",kind!=\"vital\"}[$__rate_interval])) * 60",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}} · {{kind}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "table",
+         "placement": "right",
+         "showLegend": true,
+         "calcs": [
+          "lastNotNull",
+          "max"
+         ]
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Everything the apps report except vitals samples."
+      },
+      {
+       "id": 78,
+       "type": "timeseries",
+       "title": "API errors seen by clients",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 8,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (client) (increase(carnet_client_events_total{namespace=\"carnet\",kind=\"api_error\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m",
+       "description": "Failed API calls as each app saw them, per 5 minutes."
+      },
+      {
+       "id": 79,
+       "type": "timeseries",
+       "title": "Crashes and hangs",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (client, kind) (increase(carnet_client_events_total{namespace=\"carnet\",kind=~\"crash|hang\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}} · {{kind}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m",
+       "description": "Per 5 minutes. A counter's very first report after an API restart shows in the totals but not as an increase here."
+      },
+      {
+       "id": 80,
+       "type": "timeseries",
+       "title": "Reports received and rate limited",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_http_requests_total{namespace=\"carnet\",route=\"/v1/client-events\",status=~\"2..\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "accepted",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_http_requests_total{namespace=\"carnet\",route=\"/v1/client-events\",status=\"429\"}[$__interval]))",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "rate limited (429)",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(carnet_http_requests_total{namespace=\"carnet\",route=\"/v1/client-events\",status!~\"2..|429\"}[$__interval]))",
+         "refId": "C",
+         "editorMode": "code",
+         "legendFormat": "other",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m",
+       "description": "Requests to /v1/client-events by answer, per 5 minutes."
+      },
+      {
+       "id": 81,
+       "type": "row",
+       "title": "Web vitals",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 82,
+       "type": "stat",
+       "title": "LCP p75",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 8,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.75, sum by (le, client) (rate(carnet_client_vital_seconds_bucket{namespace=\"carnet\",name=\"LCP\"}[$__range])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}}",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 2.5
+           },
+           {
+            "color": "red",
+            "value": 4
+           }
+          ]
+         },
+         "decimals": 2
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Largest Contentful Paint, 75th percentile over the selected time range. Good up to 2.5 s, poor over 4 s."
+      },
+      {
+       "id": 83,
+       "type": "stat",
+       "title": "INP p75",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 24,
+        "w": 8,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.75, sum by (le, client) (rate(carnet_client_vital_seconds_bucket{namespace=\"carnet\",name=\"INP\"}[$__range])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}}",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.2
+           },
+           {
+            "color": "red",
+            "value": 0.5
+           }
+          ]
+         },
+         "decimals": 3
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Interaction to Next Paint, 75th percentile over the selected time range. Good up to 0.2 s, poor over 0.5 s."
+      },
+      {
+       "id": 84,
+       "type": "stat",
+       "title": "CLS p75",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 24,
+        "w": 8,
+        "h": 5
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.75, sum by (le, client) (rate(carnet_client_cls_bucket{namespace=\"carnet\"}[$__range])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}}",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "none",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.1
+           },
+           {
+            "color": "red",
+            "value": 0.25
+           }
+          ]
+         },
+         "decimals": 3
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Cumulative Layout Shift, 75th percentile over the selected time range. Good up to 0.1, poor over 0.25."
+      },
+      {
+       "id": 85,
+       "type": "timeseries",
+       "title": "LCP p75 by client",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.75, sum by (le, client) (rate(carnet_client_vital_seconds_bucket{namespace=\"carnet\",name=\"LCP\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          },
+          "thresholdsStyle": {
+           "mode": "line"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0,
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 2.5
+           },
+           {
+            "color": "red",
+            "value": 4
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m",
+       "description": "Lines at 2.5 s (good up to here) and 4 s (poor beyond)."
+      },
+      {
+       "id": 86,
+       "type": "timeseries",
+       "title": "INP p75 by client",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 29,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.75, sum by (le, client) (rate(carnet_client_vital_seconds_bucket{namespace=\"carnet\",name=\"INP\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          },
+          "thresholdsStyle": {
+           "mode": "line"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0,
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.2
+           },
+           {
+            "color": "red",
+            "value": 0.5
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m",
+       "description": "Lines at 0.2 s (good up to here) and 0.5 s (poor beyond)."
+      },
+      {
+       "id": 87,
+       "type": "timeseries",
+       "title": "CLS p75 by client",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 29,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "histogram_quantile(0.75, sum by (le, client) (rate(carnet_client_cls_bucket{namespace=\"carnet\"}[$__rate_interval])))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "none",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 8,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "none",
+           "group": "A"
+          },
+          "thresholdsStyle": {
+           "mode": "line"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0,
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "yellow",
+            "value": 0.1
+           },
+           {
+            "color": "red",
+            "value": 0.25
+           }
+          ]
+         },
+         "decimals": 3
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m",
+       "description": "Lines at 0.1 (good up to here) and 0.25 (poor beyond)."
+      },
+      {
+       "id": 88,
+       "type": "timeseries",
+       "title": "Vitals samples",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 24,
+        "h": 7
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (client, name) (increase(carnet_client_vital_seconds_count{namespace=\"carnet\"}[$__interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{client}} · {{name}}",
+         "range": true
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (client) (increase(carnet_client_cls_count{namespace=\"carnet\"}[$__interval]))",
+         "refId": "B",
+         "editorMode": "code",
+         "legendFormat": "{{client}} · CLS",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "custom": {
+          "drawStyle": "bars",
+          "lineWidth": 1,
+          "fillOpacity": 60,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "interval": "5m",
+       "description": "Measurements received per 5 minutes, by vital."
       }
      ]
     }

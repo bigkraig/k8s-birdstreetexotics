@@ -1,0 +1,95 @@
+# Alloy — ships every pod's logs to Loki (carnet docs/specs/observability.md, section 2).
+# A vcluster has no node access, so nothing can read /var/log: Alloy follows each container's log through the
+# Kubernetes API (`loki.source.kubernetes`, the same stream as `kubectl logs -f`). One replica, a StatefulSet so the
+# read positions survive a restart (1Gi volume) and logs are neither re-sent nor skipped. runc, like the monitoring stack.
+#
+# RBAC is cut down to what that needs: get/list/watch on pods, pods/log and namespaces, cluster-wide. No Secrets,
+# no ConfigMaps, no nodes.
+#
+# The pipeline itself is the ConfigMap in manifests/monitoring/alloy-config.yaml (Application `monitoring-logs`).
+# Labels on every stream: namespace, app (app.kubernetes.io/name, else the `app` label), pod, container, and `level`
+# when the line is JSON with a known level (lower-cased: trace, debug, info, warn, error, fatal). Nothing else becomes
+# a label: request ids, user ids and paths stay in the line; request_id and trace_id are also kept as structured
+# metadata (searchable, not indexed). No line is dropped. Traces don't pass through here: apps send OTLP straight
+# to Tempo (apps/tempo.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: alloy
+    targetRevision: 1.16.0    # Alloy v1.22.0
+    helm:
+      releaseName: alloy
+      values: |
+        crds:
+          create: false                     # the PodLogs CRD; not used
+        global:
+          podSecurityContext:
+            fsGroup: 473                    # the image's `alloy` user, so it can write its volume
+        alloy:
+          enableReporting: false
+          storagePath: /var/lib/alloy/data
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 473
+            runAsGroup: 473
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits:   { memory: 384Mi }
+          mounts:
+            extra:
+              - name: data
+                mountPath: /var/lib/alloy
+          # The pipeline is manifests/monitoring/alloy-config.yaml (a plain ConfigMap: the chart would run it through
+          # Helm's templating, which trips on the Go template in it). The reloader sidecar applies changes live.
+          configMap:
+            create: false
+            name: alloy-config
+            key: config.alloy
+        controller:
+          type: statefulset
+          replicas: 1
+          volumeClaimTemplates:
+            - apiVersion: v1                # spelled out so Argo's diff matches what the API server stores
+              kind: PersistentVolumeClaim
+              metadata:
+                name: data
+              spec:
+                storageClassName: ssd-block
+                accessModes: ["ReadWriteOnce"]
+                resources: { requests: { storage: 1Gi } }
+        configReloader:
+          resources:
+            requests: { cpu: 5m, memory: 24Mi }
+            limits:   { memory: 48Mi }
+        rbac:
+          # Both lists end up in one ClusterRole (the chart can't render either of them empty).
+          rules:
+            - apiGroups: [""]
+              resources: ["pods", "pods/log"]
+              verbs: ["get", "list", "watch"]
+          clusterRules:
+            - apiGroups: [""]
+              resources: ["namespaces"]
+              verbs: ["get", "list", "watch"]
+        serviceMonitor:
+          enabled: true                     # Alloy's own metrics into the tenant Prometheus
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

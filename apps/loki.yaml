@@ -1,0 +1,118 @@
+# Loki — the tenant's logs (carnet docs/specs/observability.md, section 2). One process (Monolithic), chunks and index
+# on a cluster volume (the owner chose volumes over B2), kept 30 days: the compactor deletes what is older.
+# No auth and no tenants inside the cluster (auth_enabled: false; Loki files everything under the tenant "fake"),
+# no Ingress, no gateway, canary, caches or helm-test pod. Runs on runc like the rest of the monitoring stack.
+#
+# Push (Alloy, apps/alloy.yaml) and query (Grafana data source uid `loki`, apps/monitoring.yaml):
+#   http://loki.monitoring.svc:3100        push path /loki/api/v1/push
+# Who may reach it is declared in manifests/monitoring/netpol.yaml (intra-tenant traffic is default-deny).
+#
+# Chart: the OSS Loki chart moved from grafana/helm-charts to grafana-community/helm-charts in March 2026 (the old
+# repo's chart is now for Grafana Enterprise Logs), so this is the community one.
+#
+# Alerts on logs: the ruler runs inside the same process and reads rule files from /rules/fake, which is the
+# ConfigMap `loki-rules-carnet` (manifests/carnet/monitoring-logs.yaml; optional, so Loki starts without it). It
+# re-reads them every minute, so a rule change needs no restart. Firing alerts go to the stack's Alertmanager → ntfy.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: loki
+    targetRevision: 21.6.4    # Loki 3.7.11
+    helm:
+      releaseName: loki
+      values: |
+        deploymentMode: Monolithic
+        loki:
+          auth_enabled: false
+          commonConfig:
+            replication_factor: 1
+            ring:
+              kvstore:
+                store: inmemory             # one process: no memberlist gossip to join
+          storage:
+            type: filesystem
+          schemaConfig:
+            configs:
+              - from: "2026-12-01"
+                store: tsdb
+                object_store: filesystem
+                schema: v13
+                index:
+                  prefix: index_
+                  period: 24h
+          limits_config:
+            retention_period: 720h          # 30 days
+          compactor:
+            working_directory: /var/loki/compactor
+            retention_enabled: true
+            delete_request_store: filesystem
+          analytics:
+            reporting_enabled: false
+          rulerConfig:
+            storage:
+              type: local
+              local:
+                directory: /rules           # one directory per tenant; with auth off that is /rules/fake
+            rule_path: /var/loki/rules-temp
+            alertmanager_url: http://kube-prometheus-stack-alertmanager.monitoring.svc:9093
+            enable_alertmanager_v2: true
+            enable_api: true
+        singleBinary:
+          replicas: 1
+          sidecar: false                    # rules come from a mounted ConfigMap, not the k8s-sidecar
+          podDisruptionBudget:
+            enabled: false                  # one replica: a budget would only block evictions
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits:   { memory: 768Mi }
+          persistence:
+            enabled: true
+            storageClass: ssd-block
+            size: 20Gi
+          extraVolumes:
+            - name: rules-carnet
+              configMap:
+                name: loki-rules-carnet
+                optional: true
+          extraVolumeMounts:
+            - name: rules-carnet
+              mountPath: /rules/fake
+              readOnly: true
+        # The chart's other modes default to replicas; only the single binary runs here.
+        write:   { replicas: 0 }
+        read:    { replicas: 0 }
+        backend: { replicas: 0 }
+        ruler:
+          enabled: true                     # writes the ruler's config; in Monolithic mode it adds no pod
+        sidecar:
+          rules:
+            enabled: false
+        rbac:
+          namespaced: true                  # no ClusterRole; the chart's RBAC only serves the rules sidecar, which is off
+        gateway:      { enabled: false }
+        lokiCanary:   { enabled: false }
+        test:         { enabled: false }
+        chunksCache:  { enabled: false }
+        resultsCache: { enabled: false }
+        memcached:    { enabled: false }
+        monitoring:
+          serviceMonitor:
+            enabled: true                   # Loki's own metrics into the tenant Prometheus
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

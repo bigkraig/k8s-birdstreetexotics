@@ -1,0 +1,33 @@
+# Carnet alerts on logs (docs/specs/observability.md, section 2). Loki's ruler (apps/loki.yaml) reads this ConfigMap as
+# its rule files: it is mounted at /rules/fake ("fake" is Loki's tenant when auth is off) and re-read every minute, so
+# a change here needs no restart. It lives in `monitoring` because a pod can only mount a ConfigMap of its own namespace.
+# Alerts go to the same Alertmanager → ntfy topic `alerts` as manifests/carnet/monitoring.yaml, with the same
+# `summary` + `description` annotations and severity/namespace labels.
+#
+# Labels come from Alloy (apps/alloy.yaml): namespace, app, pod, container and a lower-cased `level` on JSON lines.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-carnet
+  namespace: monitoring
+data:
+  carnet.yaml: |
+    groups:
+      - name: carnet.logs
+        interval: 1m
+        rules:
+          - alert: CarnetPanic
+            # A Rust panic prints "thread '…' panicked at src/…" whether or not it also goes through the logger.
+            expr: sum by (app) (count_over_time({namespace="carnet"} |= "panicked at" [5m])) > 0
+            labels: { severity: critical, namespace: carnet }
+            annotations:
+              summary: "{{ $labels.app }} panicked"
+              description: "{{ $labels.app }} logged {{ $value }} panic line(s) in the last 5 minutes. Search Loki for: {namespace=\"carnet\"} |= \"panicked at\""
+          - alert: CarnetErrorLogs
+            # More than 5 ERROR lines a minute, sustained for 10 minutes.
+            expr: sum by (app) (count_over_time({namespace="carnet", level="error"}[1m])) > 5
+            for: 10m
+            labels: { severity: warning, namespace: carnet }
+            annotations:
+              summary: "{{ $labels.app }} is logging errors"
+              description: "{{ $labels.app }} has logged more than 5 ERROR lines a minute for 10 minutes ({{ $value }} in the last minute)."

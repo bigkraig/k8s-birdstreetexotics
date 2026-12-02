@@ -1,0 +1,90 @@
+# Intra-tenant traffic is DEFAULT-DENY (platform policy): a new app gets no pod->pod access until its flows are
+# declared. vcluster syncs these policies to the host, where they are enforced.
+#
+# Declared flows for logs and traces:
+#   alloy   -> loki :3100            (push)
+#   grafana -> loki :3100            (queries)
+#   grafana -> tempo :3200           (queries)
+#   carnet-api (namespace carnet) -> tempo :4317, :4318   (OTLP)
+#   loki    -> alertmanager :9093    (the ruler's alerts)
+# Already allowed by the platform: DNS, every pod -> the Kubernetes API (Alloy reads pod logs there), and
+# Prometheus scraping any pod (the three ServiceMonitors).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-from-alloy-and-grafana
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alloy
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - { protocol: TCP, port: 3100 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tempo-from-grafana
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - { protocol: TCP, port: 3200 }
+---
+# OTLP from the Carnet API, which lives in another namespace of this vcluster. Add an app here when it starts tracing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tempo-otlp-from-carnet-api
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: carnet
+          podSelector:
+            matchLabels:
+              app: carnet-api
+      ports:
+        - { protocol: TCP, port: 4317 }
+        - { protocol: TCP, port: 4318 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-from-loki
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+      ports:
+        - { protocol: TCP, port: 9093 }

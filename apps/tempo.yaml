@@ -1,0 +1,57 @@
+# Tempo — the tenant's traces (carnet docs/specs/observability.md, section 2). One process, blocks on a cluster volume,
+# kept 7 days. No auth or tenants inside the cluster, no Ingress, no metrics-generator. runc, like the monitoring stack.
+#
+# Apps send OTLP straight to it (no collector in between):
+#   gRPC  http://tempo.monitoring.svc:4317
+#   HTTP  http://tempo.monitoring.svc:4318      (path /v1/traces)
+# Grafana queries http://tempo.monitoring.svc:3200 (data source uid `tempo`, apps/monitoring.yaml).
+# Who may reach it is declared in manifests/monitoring/netpol.yaml (intra-tenant traffic is default-deny).
+#
+# Chart: grafana/helm-charts' tempo chart is deprecated (frozen at Tempo 2.9 since January 2026); it moved to
+# grafana-community/helm-charts, which runs Tempo 3 (live-store in place of the ingester, no Kafka in this mode).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tempo
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: tempo
+    targetRevision: 3.2.1     # Tempo 3.1.1
+    helm:
+      releaseName: tempo
+      values: |
+        tempo:
+          retention: 168h                   # 7 days
+          reportingEnabled: false
+          multitenancyEnabled: false
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits:   { memory: 512Mi }
+          # Receivers are the chart's defaults: OTLP gRPC :4317 and HTTP :4318. Its Jaeger receivers stay on too (the
+          # chart's Service template needs them present), but the network policy opens only the OTLP ports.
+          metricsGenerator:
+            enabled: false
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+        persistence:
+          enabled: true
+          storageClassName: ssd-block
+          size: 10Gi
+        serviceMonitor:
+          enabled: true                     # Tempo's own metrics into the tenant Prometheus
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

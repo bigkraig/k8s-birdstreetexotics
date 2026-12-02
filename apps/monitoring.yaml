@@ -124,6 +124,42 @@ spec:
           dashboards:
             gnet:
               cloudnativepg: { gnetId: 20417, revision: 4, datasource: Prometheus }
+          # Logs (apps/loki.yaml) and traces (apps/tempo.yaml), with fixed uids so dashboards and links can name them.
+          # A trace opens its logs (lines carrying the trace id, from the app named like the span's service.name);
+          # a JSON log line with a trace_id opens its trace. `$$` is Grafana's escape for a literal `$` in
+          # provisioning. No service map or trace→metrics: Tempo's metrics-generator is off.
+          additionalDataSources:
+            - name: Loki
+              type: loki
+              uid: loki
+              access: proxy
+              url: http://loki.monitoring.svc:3100
+              jsonData:
+                maxLines: 1000
+                derivedFields:
+                  - name: trace_id
+                    matcherRegex: '"trace_id":"([0-9a-f]{32})"'
+                    datasourceUid: tempo
+                    url: '$${__value.raw}'
+                    urlDisplayLabel: Open trace
+            - name: Tempo
+              type: tempo
+              uid: tempo
+              access: proxy
+              url: http://tempo.monitoring.svc:3200
+              jsonData:
+                tracesToLogsV2:
+                  datasourceUid: loki
+                  spanStartTimeShift: "-5m"
+                  spanEndTimeShift: "5m"
+                  tags:
+                    - { key: service.name, value: app }
+                  filterByTraceID: false
+                  filterBySpanID: false
+                  customQuery: true
+                  query: '{$${__tags}} |= "$${__trace.traceId}"'
+                nodeGraph:
+                  enabled: true
           deploymentStrategy:
             type: Recreate           # ssd-block RWO single-mount
           persistence:
