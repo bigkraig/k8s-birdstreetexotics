@@ -137,6 +137,30 @@ spec:
           annotations:
             summary: "Someone who isn't invited keeps trying Workbook"
             description: "{{ $value | printf \"%.0f\" }} request(s) in the last hour came from signed-in addresses that aren't on the list. If it is someone you know, invite them in People."
+    - name: workbook.limits
+      rules:
+        - alert: WorkbookRateLimiting
+          # One caller over a rate limit (api/src/limits.rs): a script, a runaway client, or a limit set too low.
+          expr: sum by (limit) (increase(workbook_limited_total{namespace="workbook", limit!="busy"}[15m])) > 50
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Workbook is turning requests away (rate limit: {{ $labels.limit }})"
+            description: "{{ $value | printf \"%.0f\" }} request(s) in the last 15 minutes got 429 from the {{ $labels.limit }} limit. The Workbook logs dashboard shows who (Refused requests by person and status)."
+        - alert: WorkbookBusy
+          # Too many requests being answered at once: the API sheds the rest with 503.
+          expr: sum(increase(workbook_limited_total{namespace="workbook", limit="busy"}[10m])) > 0
+          labels: { severity: critical, namespace: workbook }
+          annotations:
+            summary: "Workbook is overloaded"
+            description: "The API answered 503 to {{ $value | printf \"%.0f\" }} request(s) in the last 10 minutes because 64 were already being answered. Either the database is slow or something is flooding it."
+        - alert: WorkbookTracesNotArriving
+          # The API sends a span per request; Tempo should be receiving some whenever there is traffic.
+          expr: sum(rate(workbook_http_requests_total{namespace="workbook"}[15m])) > 0.02 and on () (sum(rate(tempo_distributor_spans_received_total[15m])) or vector(0)) == 0
+          for: 30m
+          labels: { severity: warning, namespace: workbook }
+          annotations:
+            summary: "Traces aren't reaching Tempo"
+            description: "The Workbook API has been answering requests for 30 minutes and Tempo has received no spans from anyone. Check Tempo and the network policy tempo-otlp-from-workbook-api."
     - name: workbook.site
       rules:
         - alert: WorkbookSiteDown

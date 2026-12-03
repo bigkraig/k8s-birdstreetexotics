@@ -61,7 +61,17 @@ data:
        }
       ]
      },
-     "links": [],
+     "links": [
+      {
+       "type": "dashboards",
+       "tags": [
+        "workbook"
+       ],
+       "title": "Workbook",
+       "asDropdown": true,
+       "icon": "external link"
+      }
+     ],
      "templating": {
       "list": [
        {
@@ -1056,7 +1066,7 @@ data:
       {
        "id": 17,
        "type": "row",
-       "title": "Traffic",
+       "title": "Limits and abuse",
        "collapsed": false,
        "gridPos": {
         "x": 0,
@@ -1068,6 +1078,392 @@ data:
       },
       {
        "id": 18,
+       "type": "stat",
+       "title": "Turned away by a limit (24 h)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(workbook_limited_total{namespace=\"workbook\"}[24h])) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           },
+           {
+            "color": "red",
+            "value": 500
+           }
+          ]
+         },
+         "mappings": [],
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "429 (one caller over a rate limit) and 503 (too many requests at once). api/src/limits.rs."
+      },
+      {
+       "id": 19,
+       "type": "stat",
+       "title": "Not invited (24 h)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 4,
+        "y": 15,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum(increase(workbook_access_total{namespace=\"workbook\",outcome=\"stranger\"}[24h])) or vector(0)",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 50
+           },
+           {
+            "color": "red",
+            "value": 1000
+           }
+          ]
+         },
+         "mappings": [],
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Requests from people who signed in but aren't invited. Anyone with an Apple ID can get this far."
+      },
+      {
+       "id": 20,
+       "type": "stat",
+       "title": "Busiest second (24 h)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 15,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "max_over_time(sum(workbook_http_in_flight{namespace=\"workbook\"})[24h:1m])",
+         "refId": "A",
+         "editorMode": "code",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 32
+           },
+           {
+            "color": "red",
+            "value": 60
+           }
+          ]
+         },
+         "mappings": [],
+         "decimals": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+       },
+       "description": "Most requests being answered at once, sampled each minute. The API turns requests away at 64."
+      },
+      {
+       "id": 21,
+       "type": "timeseries",
+       "title": "Turned away, by limit",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (limit) (rate(workbook_limited_total{namespace=\"workbook\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{limit}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "all = a caller's overall rate. search = text search. write = invitations. client_events = error reports. busy = too many at once (503)."
+      },
+      {
+       "id": 22,
+       "type": "logs",
+       "title": "Who was turned away",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_status=~\"429|503\" | line_format \"{{.fields_status}} {{.fields_method}} {{.fields_route}}  {{.fields_who}} {{.fields_email}}  {{.fields_agent}}\"",
+         "refId": "A",
+         "queryType": "range",
+         "maxLines": 200
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "showLabels": false
+       },
+       "description": "The request lines of 429 and 503 answers: who, on what route, with what client."
+      },
+      {
+       "id": 23,
+       "type": "timeseries",
+       "title": "Refused by status",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+         },
+         "expr": "sum by (status) (rate(workbook_http_requests_total{namespace=\"workbook\",status=~\"400|401|403|413|429|503\"}[$__rate_interval]))",
+         "refId": "A",
+         "editorMode": "code",
+         "legendFormat": "{{status}}",
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "custom": {
+          "drawStyle": "line",
+          "lineWidth": 1,
+          "fillOpacity": 25,
+          "showPoints": "never",
+          "spanNulls": false,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         },
+         "color": {
+          "mode": "palette-classic"
+         },
+         "min": 0
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 24,
+       "type": "row",
+       "title": "Traffic",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 25,
        "type": "timeseries",
        "title": "Request rate by status",
        "datasource": {
@@ -1076,7 +1472,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 28,
         "w": 12,
         "h": 8
        },
@@ -1128,7 +1524,7 @@ data:
        }
       },
       {
-       "id": 19,
+       "id": 26,
        "type": "timeseries",
        "title": "Error ratio",
        "datasource": {
@@ -1137,7 +1533,7 @@ data:
        },
        "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 28,
         "w": 6,
         "h": 8
        },
@@ -1201,7 +1597,7 @@ data:
        }
       },
       {
-       "id": 20,
+       "id": 27,
        "type": "timeseries",
        "title": "In flight",
        "datasource": {
@@ -1210,7 +1606,7 @@ data:
        },
        "gridPos": {
         "x": 18,
-        "y": 15,
+        "y": 28,
         "w": 6,
         "h": 8
        },
@@ -1262,7 +1658,7 @@ data:
        }
       },
       {
-       "id": 21,
+       "id": 28,
        "type": "timeseries",
        "title": "Latency",
        "datasource": {
@@ -1271,7 +1667,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 36,
         "w": 12,
         "h": 8
        },
@@ -1345,7 +1741,7 @@ data:
        }
       },
       {
-       "id": 22,
+       "id": 29,
        "type": "timeseries",
        "title": "p95 by route (10 slowest)",
        "datasource": {
@@ -1354,7 +1750,7 @@ data:
        },
        "gridPos": {
         "x": 12,
-        "y": 23,
+        "y": 36,
         "w": 12,
         "h": 8
        },
@@ -1406,7 +1802,7 @@ data:
        }
       },
       {
-       "id": 23,
+       "id": 30,
        "type": "table",
        "title": "Routes (over the selected time range)",
        "datasource": {
@@ -1415,7 +1811,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 44,
         "w": 24,
         "h": 11
        },
@@ -1601,20 +1997,20 @@ data:
        }
       },
       {
-       "id": 24,
+       "id": 31,
        "type": "row",
        "title": "Web and iPhone",
        "collapsed": false,
        "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 55,
         "w": 24,
         "h": 1
        },
        "panels": []
       },
       {
-       "id": 25,
+       "id": 32,
        "type": "stat",
        "title": "Crashes and hangs (24 h)",
        "datasource": {
@@ -1623,7 +2019,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 56,
         "w": 3,
         "h": 4
        },
@@ -1681,7 +2077,7 @@ data:
        "description": "iPhone crashes and hangs (reported by iOS at a later launch) and web pages that threw while rendering."
       },
       {
-       "id": 26,
+       "id": 33,
        "type": "stat",
        "title": "Errors (24 h)",
        "datasource": {
@@ -1690,7 +2086,7 @@ data:
        },
        "gridPos": {
         "x": 3,
-        "y": 43,
+        "y": 56,
         "w": 3,
         "h": 4
        },
@@ -1747,7 +2143,7 @@ data:
        }
       },
       {
-       "id": 27,
+       "id": 34,
        "type": "stat",
        "title": "Failed API calls (24 h)",
        "datasource": {
@@ -1756,7 +2152,7 @@ data:
        },
        "gridPos": {
         "x": 6,
-        "y": 43,
+        "y": 56,
         "w": 3,
         "h": 4
        },
@@ -1814,7 +2210,7 @@ data:
        "description": "Calls the apps saw fail with a 5xx or no answer at all."
       },
       {
-       "id": 28,
+       "id": 35,
        "type": "timeseries",
        "title": "Reports by app and kind",
        "datasource": {
@@ -1823,7 +2219,7 @@ data:
        },
        "gridPos": {
         "x": 9,
-        "y": 43,
+        "y": 56,
         "w": 15,
         "h": 8
        },
@@ -1875,7 +2271,7 @@ data:
        }
       },
       {
-       "id": 29,
+       "id": 36,
        "type": "stat",
        "title": "LCP p75 (24 h)",
        "datasource": {
@@ -1884,7 +2280,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 60,
         "w": 3,
         "h": 4
        },
@@ -1945,7 +2341,7 @@ data:
        "description": "Largest contentful paint: how long until the page's main content showed. Good is under 2.5 s."
       },
       {
-       "id": 30,
+       "id": 37,
        "type": "stat",
        "title": "INP p75 (24 h)",
        "datasource": {
@@ -1954,7 +2350,7 @@ data:
        },
        "gridPos": {
         "x": 3,
-        "y": 47,
+        "y": 60,
         "w": 3,
         "h": 4
        },
@@ -2015,7 +2411,7 @@ data:
        "description": "Interaction to next paint: how long a tap or click took to show a result. Good is under 0.2 s."
       },
       {
-       "id": 31,
+       "id": 38,
        "type": "stat",
        "title": "CLS p75 (24 h)",
        "datasource": {
@@ -2024,7 +2420,7 @@ data:
        },
        "gridPos": {
         "x": 6,
-        "y": 47,
+        "y": 60,
         "w": 3,
         "h": 4
        },
@@ -2086,7 +2482,7 @@ data:
        "description": "Cumulative layout shift: how much the page jumped around while loading. Good is under 0.1."
       },
       {
-       "id": 32,
+       "id": 39,
        "type": "logs",
        "title": "What the apps reported",
        "datasource": {
@@ -2095,7 +2491,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 51,
+        "y": 64,
         "w": 24,
         "h": 8
        },
@@ -2123,20 +2519,20 @@ data:
        "description": "Each error, crash, hang and failed call, newest first. Open a line for its stack."
       },
       {
-       "id": 33,
+       "id": 40,
        "type": "row",
        "title": "Database",
        "collapsed": false,
        "gridPos": {
         "x": 0,
-        "y": 59,
+        "y": 72,
         "w": 24,
         "h": 1
        },
        "panels": []
       },
       {
-       "id": 34,
+       "id": 41,
        "type": "timeseries",
        "title": "Connections",
        "datasource": {
@@ -2145,7 +2541,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 73,
         "w": 8,
         "h": 7
        },
@@ -2219,7 +2615,7 @@ data:
        }
       },
       {
-       "id": 35,
+       "id": 42,
        "type": "timeseries",
        "title": "Wait for a connection",
        "datasource": {
@@ -2228,7 +2624,7 @@ data:
        },
        "gridPos": {
         "x": 8,
-        "y": 60,
+        "y": 73,
         "w": 8,
         "h": 7
        },
@@ -2280,7 +2676,7 @@ data:
        }
       },
       {
-       "id": 36,
+       "id": 43,
        "type": "timeseries",
        "title": "Size on disk",
        "datasource": {
@@ -2289,7 +2685,7 @@ data:
        },
        "gridPos": {
         "x": 16,
-        "y": 60,
+        "y": 73,
         "w": 8,
         "h": 7
        },
@@ -2352,7 +2748,7 @@ data:
        }
       },
       {
-       "id": 37,
+       "id": 44,
        "type": "stat",
        "title": "Vehicles",
        "datasource": {
@@ -2361,7 +2757,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 80,
         "w": 3,
         "h": 4
        },
@@ -2414,7 +2810,7 @@ data:
        }
       },
       {
-       "id": 38,
+       "id": 45,
        "type": "stat",
        "title": "Documents",
        "datasource": {
@@ -2423,7 +2819,7 @@ data:
        },
        "gridPos": {
         "x": 3,
-        "y": 67,
+        "y": 80,
         "w": 3,
         "h": 4
        },
@@ -2476,7 +2872,7 @@ data:
        }
       },
       {
-       "id": 39,
+       "id": 46,
        "type": "stat",
        "title": "Postgres",
        "datasource": {
@@ -2485,7 +2881,7 @@ data:
        },
        "gridPos": {
         "x": 6,
-        "y": 67,
+        "y": 80,
         "w": 3,
         "h": 4
        },
@@ -2555,7 +2951,7 @@ data:
        }
       },
       {
-       "id": 40,
+       "id": 47,
        "type": "stat",
        "title": "Restarts (24 h)",
        "datasource": {
@@ -2564,7 +2960,7 @@ data:
        },
        "gridPos": {
         "x": 9,
-        "y": 67,
+        "y": 80,
         "w": 3,
         "h": 4
        },
@@ -2622,20 +3018,20 @@ data:
        "description": "Container restarts across the API, web and database pods."
       },
       {
-       "id": 41,
+       "id": 48,
        "type": "row",
        "title": "Logs",
        "collapsed": false,
        "gridPos": {
         "x": 0,
-        "y": 71,
+        "y": 84,
         "w": 24,
         "h": 1
        },
        "panels": []
       },
       {
-       "id": 42,
+       "id": 49,
        "type": "logs",
        "title": "Warnings and errors",
        "datasource": {
@@ -2644,7 +3040,7 @@ data:
        },
        "gridPos": {
         "x": 0,
-        "y": 72,
+        "y": 85,
         "w": 12,
         "h": 10
        },
@@ -2672,7 +3068,7 @@ data:
        "description": "From every Workbook pod. A line's request_id finds the rest of that request."
       },
       {
-       "id": 43,
+       "id": 50,
        "type": "logs",
        "title": "Failed requests (5xx)",
        "datasource": {
@@ -2681,7 +3077,7 @@ data:
        },
        "gridPos": {
         "x": 12,
-        "y": 72,
+        "y": 85,
         "w": 12,
         "h": 10
        },
@@ -2706,6 +3102,1694 @@ data:
         "dedupStrategy": "none",
         "showLabels": false
        }
+      }
+     ]
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workbook-dashboard-logs
+  namespace: workbook
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Workbook
+data:
+  workbook-logs.json: |-
+    {
+     "uid": "workbook-logs",
+     "title": "Workbook logs",
+     "description": "Errors, slow and refused requests, who is busiest, what the web and iPhone report, and every line, from Loki.",
+     "tags": [
+      "workbook"
+     ],
+     "schemaVersion": 41,
+     "version": 1,
+     "editable": true,
+     "graphTooltip": 1,
+     "timezone": "browser",
+     "refresh": "1m",
+     "time": {
+      "from": "now-6h",
+      "to": "now"
+     },
+     "timepicker": {},
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       }
+      ]
+     },
+     "links": [
+      {
+       "type": "dashboards",
+       "tags": [
+        "workbook"
+       ],
+       "title": "Workbook",
+       "asDropdown": true,
+       "icon": "external link"
+      }
+     ],
+     "templating": {
+      "list": [
+       {
+        "name": "app",
+        "label": "App",
+        "type": "query",
+        "datasource": {
+         "type": "loki",
+         "uid": "loki"
+        },
+        "query": {
+         "type": 1,
+         "label": "app",
+         "stream": "{namespace=\"workbook\"}"
+        },
+        "definition": "",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".+",
+        "current": {
+         "text": "All",
+         "value": "$__all"
+        },
+        "refresh": 2,
+        "hide": 0
+       },
+       {
+        "name": "search",
+        "label": "Search",
+        "type": "textbox",
+        "query": "",
+        "current": {
+         "text": "",
+         "value": ""
+        },
+        "options": [
+         {
+          "selected": true,
+          "text": "",
+          "value": ""
+         }
+        ],
+        "hide": 0
+       }
+      ]
+     },
+     "panels": [
+      {
+       "id": 1,
+       "type": "row",
+       "title": "Now (over the selected time range)",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 2,
+       "type": "stat",
+       "title": "Errors",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"workbook\", level=\"error\"} [$__range]))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 0,
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "id": 3,
+       "type": "stat",
+       "title": "Warnings",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"workbook\", level=\"warn\"} != \"client event\" [$__range]))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 0,
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "id": 4,
+       "type": "stat",
+       "title": "Panics",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"workbook\"} |= \"panicked at\" [$__range]))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 0,
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "id": 5,
+       "type": "stat",
+       "title": "5xx responses",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_status >= 500 [$__range]))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 0,
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "id": 6,
+       "type": "stat",
+       "title": "Slow requests (> 1 s)",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_ms > 1000 [$__range]))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 0,
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "id": 7,
+       "type": "stat",
+       "title": "Slow statements",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 4
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"workbook\", app=\"workbook-api\"} |= \"slow statement\" [$__range]))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "decimals": 0,
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       },
+       "description": "Statements the database took more than 100 ms to answer."
+      },
+      {
+       "id": 8,
+       "type": "row",
+       "title": "Volume",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 9,
+       "type": "timeseries",
+       "title": "Lines by level",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (level) (count_over_time({namespace=\"workbook\", app=~\"$app\"} [$__interval]))",
+         "legendFormat": "{{level}}",
+         "refId": "A",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "color": {
+          "mode": "palette-classic"
+         },
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 60,
+          "lineWidth": 0,
+          "showPoints": "never",
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       },
+       "description": "Lines without a level are the web's and the database's plain-text logs."
+      },
+      {
+       "id": 10,
+       "type": "timeseries",
+       "title": "Lines by app",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (app) (count_over_time({namespace=\"workbook\", app=~\"$app\"} [$__interval]))",
+         "legendFormat": "{{app}}",
+         "refId": "A",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "color": {
+          "mode": "palette-classic"
+         },
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 60,
+          "lineWidth": 0,
+          "showPoints": "never",
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 11,
+       "type": "row",
+       "title": "What is going wrong",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 12,
+       "type": "table",
+       "title": "Most frequent error and warning messages",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(20, sum by (app, level, fields_message) (count_over_time({namespace=\"workbook\", level=~\"warn|error\"} | json | __error__=\"\" [$__range])))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "align": "auto",
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "Count"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "Count",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+         "show": false
+        }
+       }
+      },
+      {
+       "id": 13,
+       "type": "logs",
+       "title": "Errors and warnings",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"workbook\", app=~\"$app\", level=~\"warn|error\"} != \"client event\" |~ \"(?i)$search\"",
+         "refId": "A",
+         "queryType": "range",
+         "maxLines": 200
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "showLabels": false
+       },
+       "description": "Without what the web and iPhone report (those are below)."
+      },
+      {
+       "id": 14,
+       "type": "row",
+       "title": "Requests (from request lines)",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 15,
+       "type": "timeseries",
+       "title": "Responses by status class",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (class) (count_over_time({namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | label_format class=`{{ substr 0 1 .fields_status }}xx` [$__interval]))",
+         "legendFormat": "{{class}}",
+         "refId": "A",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "color": {
+          "mode": "palette-classic"
+         },
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 60,
+          "lineWidth": 0,
+          "showPoints": "never",
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 16,
+       "type": "table",
+       "title": "Slowest routes (p95 ms)",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 25,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(15, quantile_over_time(0.95, {namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | unwrap fields_ms | __error__=\"\" [$__range]) by (fields_route))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "align": "auto",
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "Count"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "Count",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+         "show": false
+        }
+       }
+      },
+      {
+       "id": 17,
+       "type": "table",
+       "title": "Busiest people (requests)",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 25,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(15, sum by (fields_email, fields_who) (count_over_time({namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_email != \"\" [$__range])))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "align": "auto",
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "Count"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "Count",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+         "show": false
+        }
+       },
+       "description": "By the signed-in address on each request line."
+      },
+      {
+       "id": 18,
+       "type": "timeseries",
+       "title": "Refused requests by status (400, 401, 403, 413, 429, 503)",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (fields_status) (count_over_time({namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_status=~\"400|401|403|413|429|503\" [$__interval]))",
+         "legendFormat": "{{fields_status}}",
+         "refId": "A",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "color": {
+          "mode": "palette-classic"
+         },
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 60,
+          "lineWidth": 0,
+          "showPoints": "never",
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 19,
+       "type": "table",
+       "title": "Refused requests by person and status",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 33,
+        "w": 12,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(20, sum by (fields_email, fields_who, fields_status) (count_over_time({namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_status=~\"401|403|413|429|503\" [$__range])))",
+         "refId": "A",
+         "queryType": "instant"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "align": "auto",
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "Count"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "Count",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+         "show": false
+        }
+       },
+       "description": "Someone hammering a limit, or a stranger knocking again and again, shows at the top."
+      },
+      {
+       "id": 20,
+       "type": "logs",
+       "title": "Failed requests (5xx)",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_status >= 500 | line_format \"{{.fields_status}} {{.fields_method}} {{.fields_path}}  {{.fields_ms}} ms  {{.fields_who}} {{.fields_email}}  {{.fields_request_id}}\"",
+         "refId": "A",
+         "queryType": "range",
+         "maxLines": 200
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "showLabels": false
+       }
+      },
+      {
+       "id": 21,
+       "type": "logs",
+       "title": "Slow requests (> 1 s)",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 41,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"request\" | fields_ms > 1000 | line_format \"{{.fields_ms}} ms  {{.fields_status}} {{.fields_method}} {{.fields_path}}  {{.fields_who}} {{.fields_email}}  {{.fields_request_id}}\"",
+         "refId": "A",
+         "queryType": "range",
+         "maxLines": 200
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "showLabels": false
+       }
+      },
+      {
+       "id": 22,
+       "type": "row",
+       "title": "Web and iPhone",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 23,
+       "type": "timeseries",
+       "title": "Reports by client and kind",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 8,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (fields_client, fields_kind) (count_over_time({namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"client event\" | fields_kind != \"vital\" [$__interval]))",
+         "legendFormat": "{{fields_client}} {{fields_kind}}",
+         "refId": "A",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "color": {
+          "mode": "palette-classic"
+         },
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 60,
+          "lineWidth": 0,
+          "showPoints": "never",
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true,
+         "calcs": []
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "id": 24,
+       "type": "logs",
+       "title": "Errors, crashes, hangs and failed calls",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 51,
+        "w": 16,
+        "h": 8
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"workbook\", app=\"workbook-api\"} | json | fields_message=\"client event\" | fields_kind != \"vital\" | line_format \"{{.fields_client}} {{.fields_kind}} {{.fields_app_version}} {{.fields_route}}  {{.fields_text}}\"",
+         "refId": "A",
+         "queryType": "range",
+         "maxLines": 200
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "showLabels": false
+       },
+       "description": "The request line with the same request id says who sent it."
+      },
+      {
+       "id": 25,
+       "type": "row",
+       "title": "Everything",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 26,
+       "type": "logs",
+       "title": "All lines",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 24,
+        "h": 12
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"workbook\", app=~\"$app\"} |~ \"(?i)$search\"",
+         "refId": "A",
+         "queryType": "range",
+         "maxLines": 200
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "showLabels": false
+       },
+       "description": "Search filters this and the errors panel. A line's trace_id opens its trace."
+      }
+     ]
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workbook-dashboard-traces
+  namespace: workbook
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Workbook
+data:
+  workbook-traces.json: |-
+    {
+     "uid": "workbook-traces",
+     "title": "Workbook traces",
+     "description": "Failed and slow requests from Tempo, with the log lines of one trace. The API sends a span per request.",
+     "tags": [
+      "workbook"
+     ],
+     "schemaVersion": 41,
+     "version": 1,
+     "editable": true,
+     "graphTooltip": 1,
+     "timezone": "browser",
+     "refresh": "1m",
+     "time": {
+      "from": "now-6h",
+      "to": "now"
+     },
+     "timepicker": {},
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       }
+      ]
+     },
+     "links": [
+      {
+       "type": "dashboards",
+       "tags": [
+        "workbook"
+       ],
+       "title": "Workbook",
+       "asDropdown": true,
+       "icon": "external link"
+      }
+     ],
+     "templating": {
+      "list": [
+       {
+        "name": "slow",
+        "label": "Slow",
+        "type": "custom",
+        "query": "250ms,500ms,1s,2s,5s",
+        "current": {
+         "text": "500ms",
+         "value": "500ms"
+        },
+        "options": [
+         {
+          "text": "250ms",
+          "value": "250ms",
+          "selected": false
+         },
+         {
+          "text": "500ms",
+          "value": "500ms",
+          "selected": true
+         },
+         {
+          "text": "1s",
+          "value": "1s",
+          "selected": false
+         },
+         {
+          "text": "2s",
+          "value": "2s",
+          "selected": false
+         },
+         {
+          "text": "5s",
+          "value": "5s",
+          "selected": false
+         }
+        ],
+        "hide": 0
+       },
+       {
+        "name": "trace_id",
+        "label": "Trace id",
+        "type": "textbox",
+        "query": "",
+        "current": {
+         "text": "",
+         "value": ""
+        },
+        "options": [
+         {
+          "selected": true,
+          "text": "",
+          "value": ""
+         }
+        ],
+        "hide": 0
+       }
+      ]
+     },
+     "panels": [
+      {
+       "id": 1,
+       "type": "row",
+       "title": "Traces",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 2,
+       "type": "table",
+       "title": "Failed requests",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=\"workbook-api\" && status = error }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       },
+       "description": "Answers of 500 and up. Open one to see where the time went."
+      },
+      {
+       "id": 3,
+       "type": "table",
+       "title": "Slow requests",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=\"workbook-api\" && kind = server && duration > $slow }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       },
+       "description": "Longer than Slow, set at the top."
+      },
+      {
+       "id": 4,
+       "type": "table",
+       "title": "Text searches",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=\"workbook-api\" && name =~ \".*/search\" }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       },
+       "description": "The most expensive thing the API does."
+      },
+      {
+       "id": 5,
+       "type": "table",
+       "title": "From people who aren't invited",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 9
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=\"workbook-api\" && span.workbook.who =~ \"stranger|unknown|locked\" }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "id": 6,
+       "type": "table",
+       "title": "Recent",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 10
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=\"workbook-api\" }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "id": 7,
+       "type": "row",
+       "title": "Logs of one trace",
+       "collapsed": false,
+       "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 1
+       },
+       "panels": []
+      },
+      {
+       "id": 8,
+       "type": "logs",
+       "title": "Lines carrying the Trace id at the top",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 10
+       },
+       "targets": [
+        {
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"workbook\"} |= \"$trace_id\" | __error__=\"\"",
+         "refId": "A",
+         "queryType": "range",
+         "maxLines": 200
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "showLabels": false
+       },
+       "description": "Paste a trace id into Trace id; empty shows everything. Slow statements show their SQL here."
       }
      ]
     }

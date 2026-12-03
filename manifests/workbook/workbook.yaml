@@ -83,10 +83,14 @@ spec:
         - name: registry-creds
       containers:
         - name: workbook-api
-          image: &api-image registry.bigkraig.com/workbook-api:0.1.42@sha256:bbcd62ea3f44a9f8a0989411bf903de5d07457fd1ceb09f7bccef100e7fdc49b
+          image: &api-image registry.bigkraig.com/workbook-api:0.1.43@sha256:3139e9fb1b9481770fd9b99b76d0e1369987b6cfb6771007465fbfeca4a8b69e
           env:
             - name: WORKBOOK_DATABASE_URL
               valueFrom: { secretKeyRef: { name: workbook-db-app, key: uri } }
+            # Traces to Tempo (OTLP over gRPC); nothing is exported without it. WORKBOOK_TRACE_SAMPLE (0 to 1) keeps
+            # a share. Allowed by the network policy tempo-otlp-from-workbook-api (manifests/monitoring/netpol.yaml).
+            - name: WORKBOOK_OTLP_ENDPOINT
+              value: "http://tempo.monitoring.svc:4317"
           resources:
             requests: { cpu: 50m, memory: 256Mi }
             limits:   { memory: 1Gi }        # Kata sizes the VM to this; without it the guest OOM-kills
