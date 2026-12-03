@@ -394,6 +394,8 @@ metadata:
   namespace: carnet
   labels:
     grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Carnet
 data:
   carnet-overview.json: |-
     {
@@ -2471,6 +2473,8 @@ metadata:
   namespace: carnet
   labels:
     grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Carnet
 data:
   carnet-jobs.json: |-
     {
@@ -4364,6 +4368,8 @@ metadata:
   namespace: carnet
   labels:
     grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Carnet
 data:
   carnet-clients.json: |-
     {

@@ -100,7 +100,17 @@ spec:
                   accessModes: ["ReadWriteOnce"]
                   resources: { requests: { storage: 1Gi } }
         grafana:
-          defaultDashboardsEnabled: true
+          # The chart's stock dashboards are off: its Kubernetes/* ones read cadvisor, kubelet and node
+          # metrics, which this vcluster deliberately doesn't scrape (see the header), so they were empty.
+          # The chart can't turn them off one by one.
+          defaultDashboardsEnabled: false
+          # Folders: a dashboard ConfigMap's `grafana_folder` annotation names its folder (Carnet,
+          # Workbook). One without the annotation lands in General, so add it to every new one.
+          sidecar:
+            dashboards:
+              folderAnnotation: grafana_folder
+              provider:
+                foldersFromFilesStructure: true
           image:
             tag: "13.1.10-distroless"   # chart 93.3.0 defaults to 13.3.1-distroless (H20); the 13.1 patch line is fresher (H3)
           testFramework: { enabled: false }   # helm-test hook pod; nothing runs `helm test` here
@@ -115,7 +125,7 @@ spec:
               providers:
                 - name: gnet
                   orgId: 1
-                  folder: Community
+                  folder: Platform
                   type: file
                   disableDeletion: false
                   editable: true
