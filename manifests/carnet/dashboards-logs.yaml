@@ -1,0 +1,1716 @@
+# Carnet dashboards on logs (Loki) and traces (Tempo); the metric dashboards are in monitoring.yaml. Grafana's sidecar
+# reads ConfigMaps labelled grafana_dashboard: "1" from every namespace. Data sources are named by their fixed uids
+# (loki, tempo; apps/monitoring.yaml). Generated JSON: edit the panels in Grafana, export, and replace the block.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: carnet-dashboard-logs
+  namespace: carnet
+  labels:
+    grafana_dashboard: "1"
+data:
+  carnet-logs.json: |-
+    {
+     "uid": "carnet-logs",
+     "title": "Carnet logs",
+     "description": "Log volume, errors, API request lines and background work, from Loki. A line with a trace_id opens its trace.",
+     "tags": [
+      "carnet"
+     ],
+     "schemaVersion": 41,
+     "version": 1,
+     "editable": true,
+     "graphTooltip": 1,
+     "timezone": "browser",
+     "refresh": "1m",
+     "time": {
+      "from": "now-6h",
+      "to": "now"
+     },
+     "timepicker": {},
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       }
+      ]
+     },
+     "links": [
+      {
+       "type": "dashboards",
+       "tags": [
+        "carnet"
+       ],
+       "title": "Carnet",
+       "asDropdown": true,
+       "includeVars": false,
+       "keepTime": true
+      }
+     ],
+     "templating": {
+      "list": [
+       {
+        "name": "app",
+        "label": "App",
+        "type": "query",
+        "datasource": {
+         "type": "loki",
+         "uid": "loki"
+        },
+        "query": {
+         "type": 1,
+         "label": "app",
+         "stream": "{namespace=\"carnet\"}"
+        },
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": {
+         "text": "All",
+         "value": "$__all"
+        }
+       },
+       {
+        "name": "level",
+        "label": "Level",
+        "type": "custom",
+        "query": "error,warn,info,debug",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+         "text": "All",
+         "value": "$__all"
+        },
+        "options": [
+         {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+         },
+         {
+          "text": "error",
+          "value": "error",
+          "selected": false
+         },
+         {
+          "text": "warn",
+          "value": "warn",
+          "selected": false
+         },
+         {
+          "text": "info",
+          "value": "info",
+          "selected": false
+         },
+         {
+          "text": "debug",
+          "value": "debug",
+          "selected": false
+         }
+        ]
+       },
+       {
+        "name": "search",
+        "label": "Contains",
+        "type": "textbox",
+        "query": "",
+        "current": {
+         "text": "",
+         "value": ""
+        }
+       }
+      ]
+     },
+     "panels": [
+      {
+       "type": "row",
+       "id": 1,
+       "title": "Now (over the selected time range)",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+       },
+       "panels": []
+      },
+      {
+       "type": "stat",
+       "id": 2,
+       "title": "Errors",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"carnet\", app=~\"$app\", level=\"error\"}[$__range]))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "type": "stat",
+       "id": 3,
+       "title": "Warnings",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"carnet\", app=~\"$app\", level=\"warn\"}[$__range]))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "type": "stat",
+       "id": 4,
+       "title": "Panics",
+       "description": "Lines containing \"panicked at\" (the CarnetPanic alert watches the same thing).",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"carnet\", app=~\"$app\"} |= \"panicked at\" [$__range]))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "type": "stat",
+       "id": 5,
+       "title": "5xx responses",
+       "description": "Request lines from the API with a 5xx status.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | fields_status >= 500 | __error__=\"\" [$__range]))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "type": "stat",
+       "id": 6,
+       "title": "Slow requests (> 1 s)",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | fields_ms > 1000 | __error__=\"\" [$__range]))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "type": "stat",
+       "id": 7,
+       "title": "All lines",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum(count_over_time({namespace=\"carnet\", app=~\"$app\"}[$__range]))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "noValue": "0",
+         "color": {
+          "mode": "thresholds"
+         },
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "blue",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+       }
+      },
+      {
+       "type": "row",
+       "id": 8,
+       "title": "Volume",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+       },
+       "panels": []
+      },
+      {
+       "type": "timeseries",
+       "id": 9,
+       "title": "Lines by level",
+       "description": "Lines with no level (plain text) show without a name.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (level) (count_over_time({namespace=\"carnet\", app=~\"$app\", level=~\"$level\"} |~ \"(?i)$search\" [$__auto]))",
+         "legendFormat": "{{level}}",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 70,
+          "lineWidth": 0,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "error"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "red"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "warn"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "orange"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "info"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "blue"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "debug"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "gray"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "trace"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "gray"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "type": "timeseries",
+       "id": 10,
+       "title": "Lines by app",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (app) (count_over_time({namespace=\"carnet\", app=~\"$app\", level=~\"$level\"} |~ \"(?i)$search\" [$__auto]))",
+         "legendFormat": "{{app}}",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 70,
+          "lineWidth": 0,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "type": "row",
+       "id": 11,
+       "title": "What is going wrong",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+       },
+       "panels": []
+      },
+      {
+       "type": "table",
+       "id": 12,
+       "title": "Most frequent error and warning messages",
+       "description": "Grouped by the line's message, over the selected time range.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 15
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(15, sum by (app, level, fields_message) (count_over_time({namespace=\"carnet\", app=~\"$app\", level=~\"error|warn\"} | json | __error__=\"\" [$__range])))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "Lines",
+           "Value": "Lines"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "Lines",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "table",
+       "id": 13,
+       "title": "Where they come from",
+       "description": "Grouped by the Rust module that logged the line.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 15
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(15, sum by (app, level, target) (count_over_time({namespace=\"carnet\", app=~\"$app\", level=~\"error|warn\"} | json | __error__=\"\" [$__range])))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "Lines",
+           "Value": "Lines"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "Lines",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "logs",
+       "id": 14,
+       "title": "Errors and warnings",
+       "description": "Open a line for its fields; a line with a trace_id has an Open trace link.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 23
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"carnet\", app=~\"$app\", level=~\"error|warn\"} |~ \"(?i)$search\"",
+         "queryType": "range",
+         "maxLines": 300
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false
+       }
+      },
+      {
+       "type": "row",
+       "id": 15,
+       "title": "API requests (from request lines)",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 32
+       },
+       "panels": []
+      },
+      {
+       "type": "timeseries",
+       "id": 16,
+       "title": "Responses by status class",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 33
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (class) (count_over_time({namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | __error__=\"\" | label_format class=\"{{ substr 0 1 .fields_status }}xx\" [$__auto]))",
+         "legendFormat": "{{class}}",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 70,
+          "lineWidth": 0,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "2xx"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "green"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "3xx"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "blue"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "4xx"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "orange"
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "5xx"
+          },
+          "properties": [
+           {
+            "id": "color",
+            "value": {
+             "mode": "fixed",
+             "fixedColor": "red"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "type": "table",
+       "id": 17,
+       "title": "Slowest paths (p95 ms)",
+       "description": "Actual paths, ids included, unlike the route templates in the metrics.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 33
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(15, quantile_over_time(0.95, {namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | __error__=\"\" | unwrap fields_ms [$__range]) by (fields_path))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "p95 ms",
+           "Value": "p95 ms"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "p95 ms",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "logs",
+       "id": 18,
+       "title": "Failed requests (5xx)",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 41
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | fields_status >= 500 | __error__=\"\" | line_format \"{{.fields_status}} {{.fields_method}} {{.fields_path}} {{.fields_ms}} ms  req={{.fields_request_id}}  trace_id={{.fields_trace_id}}\"",
+         "queryType": "range",
+         "maxLines": 300
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false
+       }
+      },
+      {
+       "type": "logs",
+       "id": 19,
+       "title": "Slow requests (> 1 s)",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 41
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | fields_ms > 1000 | __error__=\"\" | line_format \"{{.fields_status}} {{.fields_method}} {{.fields_path}} {{.fields_ms}} ms  req={{.fields_request_id}}  trace_id={{.fields_trace_id}}\"",
+         "queryType": "range",
+         "maxLines": 300
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false
+       }
+      },
+      {
+       "type": "row",
+       "id": 20,
+       "title": "Background work",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 50
+       },
+       "panels": []
+      },
+      {
+       "type": "logs",
+       "id": 21,
+       "title": "Connected cars",
+       "description": "Sync lines from the Porsche, Lamborghini and Ferrari connectors.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 51
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"carnet\", app=\"carnet-api\"} | json | target=~\"carnet_api::services::(connected|porsche|lamborghini|ferrari|trip_log).*\" | line_format \"{{.level}} {{.fields_message}} {{.fields_error}}\"",
+         "queryType": "range",
+         "maxLines": 300
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false
+       }
+      },
+      {
+       "type": "logs",
+       "id": 22,
+       "title": "Battery monitor collector",
+       "description": "",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 51
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"carnet\", app=\"carnet-bm7-collector\"} | json | line_format \"{{.level}} {{.fields_message}} {{.fields_vehicle}} {{.fields_voltage}} rssi={{.fields_rssi}} {{.fields_ms}} ms {{.fields_error}}\"",
+         "queryType": "range",
+         "maxLines": 300
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false
+       }
+      },
+      {
+       "type": "row",
+       "id": 23,
+       "title": "All lines",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 59
+       },
+       "panels": []
+      },
+      {
+       "type": "logs",
+       "id": 24,
+       "title": "Lines",
+       "description": "Filtered by App, Level and Contains at the top.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 60
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"carnet\", app=~\"$app\", level=~\"$level\"} |~ \"(?i)$search\"",
+         "queryType": "range",
+         "maxLines": 300
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false
+       }
+      }
+     ]
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: carnet-dashboard-traces
+  namespace: carnet
+  labels:
+    grafana_dashboard: "1"
+data:
+  carnet-traces.json: |-
+    {
+     "uid": "carnet-traces",
+     "title": "Carnet traces",
+     "description": "Error and slow traces from Tempo, with the log lines of one trace.",
+     "tags": [
+      "carnet"
+     ],
+     "schemaVersion": 41,
+     "version": 1,
+     "editable": true,
+     "graphTooltip": 1,
+     "timezone": "browser",
+     "refresh": "1m",
+     "time": {
+      "from": "now-6h",
+      "to": "now"
+     },
+     "timepicker": {},
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       }
+      ]
+     },
+     "links": [
+      {
+       "type": "dashboards",
+       "tags": [
+        "carnet"
+       ],
+       "title": "Carnet",
+       "asDropdown": true,
+       "includeVars": false,
+       "keepTime": true
+      }
+     ],
+     "templating": {
+      "list": [
+       {
+        "name": "service",
+        "label": "Service",
+        "type": "custom",
+        "query": "carnet-api,carnet-bm7-collector",
+        "multi": true,
+        "includeAll": true,
+        "allValue": "carnet-.*",
+        "current": {
+         "text": "All",
+         "value": "$__all"
+        },
+        "options": [
+         {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+         },
+         {
+          "text": "carnet-api",
+          "value": "carnet-api",
+          "selected": false
+         },
+         {
+          "text": "carnet-bm7-collector",
+          "value": "carnet-bm7-collector",
+          "selected": false
+         }
+        ]
+       },
+       {
+        "name": "slow",
+        "label": "Slower than",
+        "type": "custom",
+        "query": "250ms,500ms,1s,3s,10s",
+        "current": {
+         "text": "500ms",
+         "value": "500ms"
+        },
+        "options": [
+         {
+          "text": "250ms",
+          "value": "250ms",
+          "selected": false
+         },
+         {
+          "text": "500ms",
+          "value": "500ms",
+          "selected": true
+         },
+         {
+          "text": "1s",
+          "value": "1s",
+          "selected": false
+         },
+         {
+          "text": "3s",
+          "value": "3s",
+          "selected": false
+         },
+         {
+          "text": "10s",
+          "value": "10s",
+          "selected": false
+         }
+        ]
+       },
+       {
+        "name": "trace_id",
+        "label": "Trace id",
+        "type": "textbox",
+        "query": "",
+        "current": {
+         "text": "",
+         "value": ""
+        }
+       }
+      ]
+     },
+     "panels": [
+      {
+       "type": "row",
+       "id": 25,
+       "title": "Traces (click a trace id to open it)",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+       },
+       "panels": []
+      },
+      {
+       "type": "table",
+       "id": 26,
+       "title": "Traces with an error",
+       "description": "Any span in the trace ended in error.",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=~\"$service\" && status = error }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "table",
+       "id": 27,
+       "title": "Slow API requests",
+       "description": "Requests longer than the Slower than choice at the top.",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=~\"$service\" && name =~ \"(GET|POST|PUT|PATCH|DELETE) .*\" && duration > $slow }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "table",
+       "id": 28,
+       "title": "Slow calls to other services",
+       "description": "Outbound HTTP calls (Porsche, Lamborghini, Ferrari, Apple, storage).",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 10
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=~\"$service\" && kind = client && duration > $slow }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "table",
+       "id": 29,
+       "title": "Background jobs and MCP tools",
+       "description": "Battery monitor visits normally take about 20 s.",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 10
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=~\"$service\" && name =~ \"job .*|mcp .*\" }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "table",
+       "id": 30,
+       "title": "Recent traces",
+       "description": "",
+       "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 19
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+         },
+         "queryType": "traceql",
+         "query": "{ resource.service.name=~\"$service\" }",
+         "limit": 30,
+         "tableType": "traces"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "row",
+       "id": 31,
+       "title": "Logs of one trace",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 29
+       },
+       "panels": []
+      },
+      {
+       "type": "logs",
+       "id": 32,
+       "title": "Lines carrying the Trace id at the top",
+       "description": "Paste a trace id into Trace id; empty shows everything.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 30
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "{namespace=\"carnet\"} |= \"$trace_id\" | __error__=\"\" | line_format \"{{.app}} {{__line__}}\"",
+         "queryType": "range",
+         "maxLines": 300
+        }
+       ],
+       "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false
+       }
+      }
+     ]
+    }
