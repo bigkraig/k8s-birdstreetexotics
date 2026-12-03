@@ -248,13 +248,6 @@ spec:
           annotations:
             summary: "Battery collector hasn't read a monitor since it started"
             description: "The BM7 collector has been up for 30 minutes without one successful read (proxy unreachable, or every car is away)."
-        - alert: CarnetBm7MonitorsStale
-          expr: max(carnet_bm7_monitors{namespace="carnet", state="stale"}) > 0
-          for: 1h
-          labels: { severity: warning, namespace: carnet }
-          annotations:
-            summary: "{{ $value | printf \"%.0f\" }} battery monitor(s) without a reading"
-            description: "{{ $value | printf \"%.0f\" }} enabled battery monitor(s) have had no reading in the last 30 minutes, for an hour now (the car is away, or its monitor is out of the proxy's reach)."
         - alert: CarnetReaderJobFailing
           expr: sum by (job) (increase(carnet_job_runs_total{namespace="carnet", job=~"receipt_scan|oil_analysis_read|thumbnail", outcome="error"}[1h])) > 1.5
           labels: { severity: warning, namespace: carnet }

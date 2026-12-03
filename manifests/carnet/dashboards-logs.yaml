@@ -1096,8 +1096,128 @@ data:
        }
       },
       {
-       "type": "logs",
+       "type": "timeseries",
        "id": 18,
+       "title": "Refused requests by status (401, 403, 413, 429)",
+       "description": "Sign-in failures, oversized bodies and rate limits. A burst here is someone probing or hammering the API.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 41
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "sum by (fields_status) (count_over_time({namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | fields_status=~\"401|403|413|429\" | __error__=\"\" [$__auto]))",
+         "legendFormat": "{{fields_status}}",
+         "queryType": "range"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "min": 0,
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 70,
+          "lineWidth": 0,
+          "stacking": {
+           "mode": "normal",
+           "group": "A"
+          }
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom",
+         "showLegend": true
+        },
+        "tooltip": {
+         "mode": "multi",
+         "sort": "desc"
+        }
+       }
+      },
+      {
+       "type": "table",
+       "id": 19,
+       "title": "Refused requests by path",
+       "description": "Over the selected time range.",
+       "datasource": {
+        "type": "loki",
+        "uid": "loki"
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 41
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "loki",
+          "uid": "loki"
+         },
+         "expr": "topk(20, sum by (fields_status, fields_method, fields_path) (count_over_time({namespace=\"carnet\", app=\"carnet-api\"} | json | fields_message=\"request\" | fields_status=~\"401|403|413|429\" | __error__=\"\" [$__range])))",
+         "queryType": "instant",
+         "instant": true
+        }
+       ],
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true
+          },
+          "renameByName": {
+           "Value #A": "Lines",
+           "Value": "Lines"
+          }
+         }
+        },
+        {
+         "id": "sortBy",
+         "options": {
+          "sort": [
+           {
+            "field": "Lines",
+            "desc": true
+           }
+          ]
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "filterable": true
+         }
+        },
+        "overrides": []
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       }
+      },
+      {
+       "type": "logs",
+       "id": 20,
        "title": "Failed requests (5xx)",
        "description": "",
        "datasource": {
@@ -1108,7 +1228,7 @@ data:
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 49
        },
        "targets": [
         {
@@ -1134,7 +1254,7 @@ data:
       },
       {
        "type": "logs",
-       "id": 19,
+       "id": 21,
        "title": "Slow requests (> 1 s)",
        "description": "",
        "datasource": {
@@ -1145,7 +1265,7 @@ data:
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 49
        },
        "targets": [
         {
@@ -1171,20 +1291,20 @@ data:
       },
       {
        "type": "row",
-       "id": 20,
+       "id": 22,
        "title": "Background work",
        "collapsed": false,
        "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 58
        },
        "panels": []
       },
       {
        "type": "logs",
-       "id": 21,
+       "id": 23,
        "title": "Connected cars",
        "description": "Sync lines from the Porsche, Lamborghini and Ferrari connectors.",
        "datasource": {
@@ -1195,7 +1315,7 @@ data:
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 51
+        "y": 59
        },
        "targets": [
         {
@@ -1221,7 +1341,7 @@ data:
       },
       {
        "type": "logs",
-       "id": 22,
+       "id": 24,
        "title": "Battery monitor collector",
        "description": "",
        "datasource": {
@@ -1232,7 +1352,7 @@ data:
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 51
+        "y": 59
        },
        "targets": [
         {
@@ -1258,20 +1378,20 @@ data:
       },
       {
        "type": "row",
-       "id": 23,
+       "id": 25,
        "title": "All lines",
        "collapsed": false,
        "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 59
+        "y": 67
        },
        "panels": []
       },
       {
        "type": "logs",
-       "id": 24,
+       "id": 26,
        "title": "Lines",
        "description": "Filtered by App, Level and Contains at the top.",
        "datasource": {
@@ -1282,7 +1402,7 @@ data:
         "h": 14,
         "w": 24,
         "x": 0,
-        "y": 60
+        "y": 68
        },
        "targets": [
         {
@@ -1450,7 +1570,7 @@ data:
      "panels": [
       {
        "type": "row",
-       "id": 25,
+       "id": 27,
        "title": "Traces (click a trace id to open it)",
        "collapsed": false,
        "gridPos": {
@@ -1463,7 +1583,7 @@ data:
       },
       {
        "type": "table",
-       "id": 26,
+       "id": 28,
        "title": "Traces with an error",
        "description": "Any span in the trace ended in error.",
        "datasource": {
@@ -1504,7 +1624,7 @@ data:
       },
       {
        "type": "table",
-       "id": 27,
+       "id": 29,
        "title": "Slow API requests",
        "description": "Requests longer than the Slower than choice at the top.",
        "datasource": {
@@ -1545,7 +1665,7 @@ data:
       },
       {
        "type": "table",
-       "id": 28,
+       "id": 30,
        "title": "Slow calls to other services",
        "description": "Outbound HTTP calls (Porsche, Lamborghini, Ferrari, Apple, storage).",
        "datasource": {
@@ -1586,7 +1706,7 @@ data:
       },
       {
        "type": "table",
-       "id": 29,
+       "id": 31,
        "title": "Background jobs and MCP tools",
        "description": "Battery monitor visits normally take about 20 s.",
        "datasource": {
@@ -1627,7 +1747,7 @@ data:
       },
       {
        "type": "table",
-       "id": 30,
+       "id": 32,
        "title": "Recent traces",
        "description": "",
        "datasource": {
@@ -1668,7 +1788,7 @@ data:
       },
       {
        "type": "row",
-       "id": 31,
+       "id": 33,
        "title": "Logs of one trace",
        "collapsed": false,
        "gridPos": {
@@ -1681,7 +1801,7 @@ data:
       },
       {
        "type": "logs",
-       "id": 32,
+       "id": 34,
        "title": "Lines carrying the Trace id at the top",
        "description": "Paste a trace id into Trace id; empty shows everything.",
        "datasource": {
