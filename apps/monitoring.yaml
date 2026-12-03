@@ -160,6 +160,12 @@ spec:
                   query: '{$${__tags}} |= "$${__trace.traceId}"'
                 nodeGraph:
                   enabled: true
+          # The data source file is written by an init container, so it is there when Grafana starts. The sidecar's
+          # reload call after start is refused (it signs in with the chart's admin secret, not grafana-admin), so
+          # without this a data source added later never loads.
+          sidecar:
+            datasources:
+              initDatasources: true
           deploymentStrategy:
             type: Recreate           # ssd-block RWO single-mount
           persistence:
