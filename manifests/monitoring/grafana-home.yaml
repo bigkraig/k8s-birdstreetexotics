@@ -417,7 +417,7 @@ data:
           "uid": "prometheus"
          },
          "editorMode": "code",
-         "expr": "sum(increase(carnet_http_requests_total{namespace=\"carnet\"}[$__range]))",
+         "expr": "round(sum(increase(carnet_http_requests_total{namespace=\"carnet\"}[$__range])))",
          "instant": true,
          "range": false
         }
@@ -1029,7 +1029,7 @@ data:
           "uid": "prometheus"
          },
          "editorMode": "code",
-         "expr": "sum(increase(workbook_http_requests_total{namespace=\"workbook\"}[$__range]))",
+         "expr": "round(sum(increase(workbook_http_requests_total{namespace=\"workbook\"}[$__range])))",
          "instant": true,
          "range": false
         }
