@@ -1,0 +1,1595 @@
+# Grafana home page (grafana.ini dashboards.default_home_dashboard_path in apps/monitoring.yaml points at it).
+# One status row per app (site, API, database, build, traffic, errors, latency, alerts), then everything
+# firing, a dashboard list and the sign-in database. A new app gets its own row: copy an app row.
+# No grafana_folder annotation on purpose: the sidecar writes it to the dashboards root, the path the
+# home setting names.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-home-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  home.json: |-
+    {
+     "uid": "home",
+     "title": "Home",
+     "tags": [
+      "home"
+     ],
+     "editable": true,
+     "timezone": "browser",
+     "refresh": "1m",
+     "graphTooltip": 1,
+     "time": {
+      "from": "now-24h",
+      "to": "now"
+     },
+     "schemaVersion": 39,
+     "version": 1,
+     "templating": {
+      "list": [
+    
+      ]
+     },
+     "annotations": {
+      "list": [
+    
+      ]
+     },
+     "links": [
+      {
+       "title": "Carnet",
+       "type": "dashboards",
+       "tags": [
+        "carnet"
+       ],
+       "asDropdown": true,
+       "keepTime": true,
+       "includeVars": false,
+       "icon": "external link",
+       "targetBlank": false,
+       "tooltip": ""
+      },
+      {
+       "title": "Workbook",
+       "type": "dashboards",
+       "tags": [
+        "workbook"
+       ],
+       "asDropdown": true,
+       "keepTime": true,
+       "includeVars": false,
+       "icon": "external link",
+       "targetBlank": false,
+       "tooltip": ""
+      }
+     ],
+     "panels": [
+      {
+       "type": "row",
+       "id": 1,
+       "title": "Carnet",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+       },
+       "panels": [
+    
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 2,
+       "title": "Site",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "min(probe_success{job=\"carnet-site\"})",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "description": "Blackbox probe of the public URL, through the gate.",
+       "links": [
+        {
+         "title": "Carnet overview",
+         "url": "/d/carnet-overview"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 3,
+       "title": "API",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "max(up{job=\"carnet/carnet-api\"})",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Carnet overview",
+         "url": "/d/carnet-overview"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 4,
+       "title": "Database",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "min(cnpg_collector_up{cluster=\"carnet-db\"})",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "description": "CloudNativePG metrics exporter for this app's cluster is reachable.",
+       "links": [
+        {
+         "title": "Carnet overview",
+         "url": "/d/carnet-overview"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 5,
+       "title": "Build",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "max by (version) (carnet_build_info{namespace=\"carnet\",container=\"carnet-api\"})",
+         "instant": true,
+         "range": false,
+         "legendFormat": "{{version}}"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "name",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Carnet overview",
+         "url": "/d/carnet-overview"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 6,
+       "title": "Requests / s",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "sum(rate(carnet_http_requests_total{namespace=\"carnet\"}[5m]))",
+         "instant": false,
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Carnet overview",
+         "url": "/d/carnet-overview"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 7,
+       "title": "5xx ratio",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "(sum(rate(carnet_http_requests_total{namespace=\"carnet\",status=~\"5..\"}[5m])) / sum(rate(carnet_http_requests_total{namespace=\"carnet\"}[5m]))) or vector(0)",
+         "instant": false,
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 0.01
+           },
+           {
+            "color": "red",
+            "value": 0.05
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Carnet overview",
+         "url": "/d/carnet-overview"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 8,
+       "title": "p95 latency",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "histogram_quantile(0.95, sum by (le) (rate(carnet_http_request_duration_seconds_bucket{namespace=\"carnet\"}[5m])))",
+         "instant": false,
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           },
+           {
+            "color": "red",
+            "value": 3
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Carnet overview",
+         "url": "/d/carnet-overview"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 9,
+       "title": "Alerts firing",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 1
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "count(ALERTS{alertstate=\"firing\", namespace=\"carnet\"}) or vector(0)",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Alert rules",
+         "url": "/alerting/list"
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "id": 10,
+       "title": "Workbook",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+       },
+       "panels": [
+    
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 11,
+       "title": "Site",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "min(probe_success{job=\"workbook-site\"})",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "description": "Blackbox probe of the public URL, through the gate.",
+       "links": [
+        {
+         "title": "Workbook overview",
+         "url": "/d/workbook"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 12,
+       "title": "API",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "max(up{job=\"workbook/workbook-api\"})",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Workbook overview",
+         "url": "/d/workbook"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 13,
+       "title": "Database",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "min(cnpg_collector_up{cluster=\"workbook-db\"})",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "description": "CloudNativePG metrics exporter for this app's cluster is reachable.",
+       "links": [
+        {
+         "title": "Workbook overview",
+         "url": "/d/workbook"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 14,
+       "title": "Build",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "max by (version) (workbook_build_info{namespace=\"workbook\"})",
+         "instant": true,
+         "range": false,
+         "legendFormat": "{{version}}"
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "name",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Workbook overview",
+         "url": "/d/workbook"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 15,
+       "title": "Requests / s",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "sum(rate(workbook_http_requests_total{namespace=\"workbook\"}[5m]))",
+         "instant": false,
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "text",
+            "value": null
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Workbook overview",
+         "url": "/d/workbook"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 16,
+       "title": "5xx ratio",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "(sum(rate(workbook_http_requests_total{namespace=\"workbook\",status=~\"5..\"}[5m])) / sum(rate(workbook_http_requests_total{namespace=\"workbook\"}[5m]))) or vector(0)",
+         "instant": false,
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 0.01
+           },
+           {
+            "color": "red",
+            "value": 0.05
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Workbook overview",
+         "url": "/d/workbook"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 17,
+       "title": "p95 latency",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "histogram_quantile(0.95, sum by (le) (rate(workbook_http_request_duration_seconds_bucket{namespace=\"workbook\"}[5m])))",
+         "instant": false,
+         "range": true
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "orange",
+            "value": 1
+           },
+           {
+            "color": "red",
+            "value": 3
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Workbook overview",
+         "url": "/d/workbook"
+        }
+       ]
+      },
+      {
+       "type": "stat",
+       "id": 18,
+       "title": "Alerts firing",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 6
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "count(ALERTS{alertstate=\"firing\", namespace=\"workbook\"}) or vector(0)",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+    
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "green",
+            "value": null
+           },
+           {
+            "color": "red",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "links": [
+        {
+         "title": "Alert rules",
+         "url": "/alerting/list"
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "id": 19,
+       "title": "Everything",
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 10
+       },
+       "panels": [
+    
+       ]
+      },
+      {
+       "type": "table",
+       "id": 20,
+       "title": "Firing alerts",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "description": "Every Prometheus alert firing now, all apps. Watchdog (the always-on liveness alert) is left out.",
+       "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 11
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "ALERTS{alertstate=\"firing\", alertname!=\"Watchdog\"}",
+         "instant": true,
+         "range": false,
+         "format": "table"
+        }
+       ],
+       "transformations": [
+        {
+         "id": "organize",
+         "options": {
+          "excludeByName": {
+           "Time": true,
+           "Value": true,
+           "__name__": true,
+           "alertstate": true
+          },
+          "indexByName": {
+           "alertname": 0,
+           "namespace": 1,
+           "severity": 2
+          },
+          "renameByName": {
+           "alertname": "Alert",
+           "namespace": "App",
+           "severity": "Severity"
+          }
+         }
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "noValue": "Nothing firing"
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+       },
+       "links": [
+        {
+         "title": "Alert rules",
+         "url": "/alerting/list"
+        }
+       ]
+      },
+      {
+       "type": "dashlist",
+       "id": 21,
+       "title": "Dashboards",
+       "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 12,
+        "y": 11
+       },
+       "options": {
+        "showSearch": true,
+        "showStarred": false,
+        "showRecentlyViewed": false,
+        "showHeadings": false,
+        "showFolderNames": true,
+        "includeVars": false,
+        "keepTime": true,
+        "maxItems": 30,
+        "query": "",
+        "tags": [
+    
+        ]
+       }
+      },
+      {
+       "type": "stat",
+       "id": 22,
+       "title": "Sign-in database",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "h": 9,
+        "w": 4,
+        "x": 20,
+        "y": 11
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+         },
+         "editorMode": "code",
+         "expr": "min(cnpg_collector_up{cluster=\"pocket-id-db\"})",
+         "instant": true,
+         "range": false
+        }
+       ],
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short",
+         "color": {
+          "mode": "thresholds"
+         },
+         "mappings": [
+          {
+           "type": "value",
+           "options": {
+            "0": {
+             "text": "Down",
+             "color": "red"
+            },
+            "1": {
+             "text": "Up",
+             "color": "green"
+            }
+           }
+          }
+         ],
+         "thresholds": {
+          "mode": "absolute",
+          "steps": [
+           {
+            "color": "red",
+            "value": null
+           },
+           {
+            "color": "green",
+            "value": 1
+           }
+          ]
+         }
+        },
+        "overrides": [
+    
+        ]
+       },
+       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+         "calcs": [
+          "lastNotNull"
+         ],
+         "fields": "",
+         "values": false
+        }
+       },
+       "description": "Pocket ID's CloudNativePG cluster. Every app's sign-in depends on it.",
+       "links": [
+        {
+         "title": "CloudNativePG",
+         "url": "/d/cloudnative-pg"
+        }
+       ]
+      }
+     ]
+    }

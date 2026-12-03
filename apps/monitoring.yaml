@@ -198,6 +198,10 @@ spec:
               whitelist: 10.42.0.0/16
             users:
               auto_assign_org_role: Admin   # gate admits only this tenant's Pocket ID users
+            dashboards:
+              # manifests/monitoring/grafana-home.yaml, written here by the dashboard sidecar. Applies
+              # while no org or user home preference is set in Grafana's UI (one set there wins).
+              default_home_dashboard_path: /tmp/dashboards/home.json
           ingress:
             enabled: true
             ingressClassName: traefik
