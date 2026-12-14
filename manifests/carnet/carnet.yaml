@@ -82,7 +82,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-api
-          image: registry.bigkraig.com/carnet-api@sha256:b8b8ac91d99209dacfe4457d0605ceb010af7cb431a4fe4c700e025648a2a8cc
+          image: registry.bigkraig.com/carnet-api@sha256:06270de4993beed8dd15e47ed4e7e5e1ecd924064c4234344cccb480d360e920
           envFrom:
             - configMapRef: { name: carnet-api-config }
           env:
@@ -153,7 +153,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-web
-          image: registry.bigkraig.com/carnet-web@sha256:97cd68d0e679cbb4912fc80bc2a1391d7c486db8b857494752cb415ea292af29
+          image: registry.bigkraig.com/carnet-web@sha256:21997035be3a30ce6db07ecdfddfee8fca2a1db0f69137de6c9753c64780153a
           env:
             # Auth.js sign-in (see README "Authentication"). The web is Apple-only: Pocket ID is left unset here
             # on purpose, so the sign-in page offers nothing but Sign in with Apple. (To bring Pocket ID back, set
@@ -365,7 +365,7 @@ spec:
         - name: registry-creds
       containers:
         - name: collector
-          image: registry.bigkraig.com/carnet-api@sha256:b8b8ac91d99209dacfe4457d0605ceb010af7cb431a4fe4c700e025648a2a8cc
+          image: registry.bigkraig.com/carnet-api@sha256:06270de4993beed8dd15e47ed4e7e5e1ecd924064c4234344cccb480d360e920
           args: ["bm7-collector"]
           envFrom:
             - configMapRef: { name: carnet-bm7-config }
