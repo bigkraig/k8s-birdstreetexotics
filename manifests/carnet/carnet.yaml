@@ -82,7 +82,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-api
-          image: registry.bigkraig.com/carnet-api@sha256:ee6fd5a569780c3e32c8bae48ee0cf56a149fd7a4159b570556f367baf5002b4
+          image: registry.bigkraig.com/carnet-api@sha256:3c9881b5b116d4e5d5722646e341191e1a0d125410a522afc5c24c4ea38d1555
           envFrom:
             - configMapRef: { name: carnet-api-config }
           env:
@@ -365,7 +365,7 @@ spec:
         - name: registry-creds
       containers:
         - name: collector
-          image: registry.bigkraig.com/carnet-api@sha256:ee6fd5a569780c3e32c8bae48ee0cf56a149fd7a4159b570556f367baf5002b4
+          image: registry.bigkraig.com/carnet-api@sha256:3c9881b5b116d4e5d5722646e341191e1a0d125410a522afc5c24c4ea38d1555
           args: ["bm7-collector"]
           envFrom:
             - configMapRef: { name: carnet-bm7-config }
