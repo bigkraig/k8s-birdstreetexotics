@@ -5,6 +5,7 @@
 # Declared flows for carnet:
 #   carnet-api -> carnet-db (CNPG instance) :5432
 #   carnet-bm7-collector -> carnet-db :5432
+#   carnet-web -> carnet-api :3040
 # Everything else carnet needs is already allowed by the platform: Traefik (kube-system) -> web/api, DNS,
 # CNPG operator -> DB, Prometheus scrapes. Egress (Claude API, B2 WAL archiving) is unrestricted.
 apiVersion: networking.k8s.io/v1
@@ -44,3 +45,23 @@ spec:
               app: carnet-bm7-collector
       ports:
         - { protocol: TCP, port: 5432 }
+---
+# carnet-web -> carnet-api :3040. The web server fetches pictures and files for the browser and does the Apple sign-in
+# exchange; without this it has to go out through the public hostname and back in (CARNET_API_INTERNAL_URL).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: carnet-api-from-web
+  namespace: carnet
+spec:
+  podSelector:
+    matchLabels:
+      app: carnet-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: carnet-web
+      ports:
+        - { protocol: TCP, port: 3040 }
