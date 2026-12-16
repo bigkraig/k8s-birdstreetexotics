@@ -173,11 +173,10 @@ spec:
               valueFrom: { secretKeyRef: { name: carnet-web-secrets, key: AUTH_APPLE_KEY_ID, optional: true } }
             - name: AUTH_APPLE_PRIVATE_KEY
               valueFrom: { secretKeyRef: { name: carnet-web-secrets, key: AUTH_APPLE_PRIVATE_KEY, optional: true } }
-            # The Apple exchange runs server side, straight to the API service.
-            # Through the ingress on purpose: from this kata pod the API's ClusterIP is unreachable (fetch failed,
-            # by short name and by FQDN), while the public hostname is how the pod already reaches Apple.
+            # The web server's own calls (pictures and files for the browser, the Apple exchange) go straight to the API's
+            # Service; netpol.yaml (carnet-api-from-web) allows it. Through the public hostname they crossed Cloudflare twice.
             - name: CARNET_API_INTERNAL_URL
-              value: "https://carnet.birdstreetexotics.com"
+              value: "http://carnet-api:3040"
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits:   { memory: 512Mi }
