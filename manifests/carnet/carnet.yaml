@@ -176,7 +176,7 @@ spec:
             # The web server's own calls (pictures and files for the browser, the Apple exchange) go straight to the API's
             # Service; netpol.yaml (carnet-api-from-web) allows it. Through the public hostname they crossed Cloudflare twice.
             - name: CARNET_API_INTERNAL_URL
-              value: "http://carnet-api:0.1.129"
+              value: "http://carnet-api:3040"
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits:   { memory: 512Mi }
