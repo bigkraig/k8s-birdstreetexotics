@@ -82,7 +82,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-api
-          image: registry.bigkraig.com/carnet-api@sha256:dabcf7eb6a0eaef36da02317eeaaf202b7f0e5c8ac6048868ab59215eee3d332
+          image: registry.bigkraig.com/carnet-api@sha256:2980acbe922ef9d7eb03b95bb8c9ca25e3b43ef9ca4b311e421285ff00888d5e
           envFrom:
             - configMapRef: { name: carnet-api-config }
           env:
@@ -153,7 +153,7 @@ spec:
         - name: registry-creds
       containers:
         - name: carnet-web
-          image: registry.bigkraig.com/carnet-web@sha256:fdb9e692a75e6f81c43df7fb74eb81ee03cc982009038e89eadbc4a9356dddd4
+          image: registry.bigkraig.com/carnet-web@sha256:07effd1d4bf313faaeb3abb5a3d43587c0ac1e7e33f0a4dbd0b73e75b0efe60c
           env:
             # Auth.js sign-in (see README "Authentication"). The web is Apple-only: Pocket ID is left unset here
             # on purpose, so the sign-in page offers nothing but Sign in with Apple. (To bring Pocket ID back, set
@@ -176,7 +176,7 @@ spec:
             # The web server's own calls (pictures and files for the browser, the Apple exchange) go straight to the API's
             # Service; netpol.yaml (carnet-api-from-web) allows it. Through the public hostname they crossed Cloudflare twice.
             - name: CARNET_API_INTERNAL_URL
-              value: "http://carnet-api:3040"
+              value: "http://carnet-api:0.1.129"
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits:   { memory: 512Mi }
@@ -364,7 +364,7 @@ spec:
         - name: registry-creds
       containers:
         - name: collector
-          image: registry.bigkraig.com/carnet-api@sha256:dabcf7eb6a0eaef36da02317eeaaf202b7f0e5c8ac6048868ab59215eee3d332
+          image: registry.bigkraig.com/carnet-api@sha256:2980acbe922ef9d7eb03b95bb8c9ca25e3b43ef9ca4b311e421285ff00888d5e
           args: ["bm7-collector"]
           envFrom:
             - configMapRef: { name: carnet-bm7-config }
