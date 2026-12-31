@@ -100,6 +100,8 @@ spec:
             - |
               set -e
               cp /html-src/index.html /webroot/index.html
+              # Kata cannot create a nested mount inside the read-only webroot.
+              ln -sfn /testflight /webroot/testflight
               auth=$(curl -sf -u "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
                 https://api.backblazeb2.com/b2api/v2/b2_authorize_account)
               tok=$(printf '%s' "$auth" | sed -n 's/.*"authorizationToken": *"\([^"]*\)".*/\1/p')
@@ -118,7 +120,7 @@ spec:
             - { name: http, containerPort: 8080 }
           volumeMounts:
             - { name: webroot, mountPath: /usr/share/nginx/html, readOnly: true }
-            - { name: testflight, mountPath: /usr/share/nginx/html/testflight, readOnly: true }
+            - { name: testflight, mountPath: /testflight, readOnly: true }
           readinessProbe:
             httpGet: { path: /, port: http }
             initialDelaySeconds: 3
