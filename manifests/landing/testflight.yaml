@@ -8,7 +8,7 @@
   "data": {
     "status.json": "{\"schema\":1}",
     "com.birdstreetexotics.carnet.json": "{\"bundleID\":\"com.birdstreetexotics.carnet\",\"appID\":\"6829566462\",\"version\":\"1.0\",\"build\":\"202612021755\",\"minimumOS\":\"26.4\",\"expires\":\"2027-03-02T17:58:23Z\"}",
-    "com.birdstreetexotics.workbook.app.json": "{\"bundleID\":\"com.birdstreetexotics.workbook.app\",\"appID\":\"6836173843\",\"version\":\"0.1.0\",\"build\":\"202612021452\",\"minimumOS\":\"27.1\",\"expires\":\"2027-03-02T14:54:30Z\"}",
+    "com.birdstreetexotics.workbook.app.json": "{\"bundleID\":\"com.birdstreetexotics.workbook.app\",\"appID\":\"6836173843\",\"version\":\"0.1.0\",\"build\":\"202612312104\",\"minimumOS\":\"27.1\",\"expires\":\"2027-03-31T21:06:49Z\"}",
     "com.bigkraig.spotter.json": "{\"bundleID\":\"com.bigkraig.spotter\",\"appID\":\"6821441419\",\"version\":\"0.5.42\",\"build\":\"75\",\"minimumOS\":\"17.0\",\"expires\":\"2027-03-31T21:06:42Z\"}",
     "haus.warbler.warblerhaus.json": "{}",
     "com.bigkraig.ambientduo.json": "{\"bundleID\":\"com.bigkraig.ambientduo\",\"appID\":\"6854425669\",\"version\":\"0.1.0\",\"build\":\"38\",\"minimumOS\":\"17.0\",\"expires\":\"2027-03-31T21:07:01Z\"}"
