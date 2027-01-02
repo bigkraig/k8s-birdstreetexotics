@@ -11,6 +11,6 @@
     "com.birdstreetexotics.workbook.app.json": "{\"bundleID\":\"com.birdstreetexotics.workbook.app\",\"appID\":\"6836173843\",\"version\":\"0.1.0\",\"build\":\"202612312104\",\"minimumOS\":\"27.1\",\"expires\":\"2027-03-31T21:06:49Z\"}",
     "com.bigkraig.spotter.json": "{\"bundleID\":\"com.bigkraig.spotter\",\"appID\":\"6821441419\",\"version\":\"0.5.44\",\"build\":\"77\",\"minimumOS\":\"17.0\",\"expires\":\"2027-03-31T23:41:08Z\"}",
     "haus.warbler.warblerhaus.json": "{}",
-    "com.bigkraig.ambientduo.json": "{\"bundleID\":\"com.bigkraig.ambientduo\",\"appID\":\"6854425669\",\"version\":\"0.1.0\",\"build\":\"46\",\"minimumOS\":\"17.0\",\"expires\":\"2027-04-01T23:53:53Z\"}"
+    "com.bigkraig.ambientduo.json": "{\"bundleID\":\"com.bigkraig.ambientduo\",\"appID\":\"6854425669\",\"version\":\"0.1.0\",\"build\":\"47\",\"minimumOS\":\"17.0\",\"expires\":\"2027-04-02T01:19:09Z\"}"
   }
 }
